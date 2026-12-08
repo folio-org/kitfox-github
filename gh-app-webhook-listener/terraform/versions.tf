@@ -10,5 +10,13 @@ terraform {
       source  = "hashicorp/archive"
       version = "~> 2.4"
     }
+    http = {
+      source  = "hashicorp/http"
+      version = "~> 3.4"
+    }
+    null = {
+      source  = "hashicorp/null"
+      version = "~> 3.2"
+    }
   }
 }
