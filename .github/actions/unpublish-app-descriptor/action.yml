@@ -7,6 +7,14 @@ inputs:
   far-url:
     description: 'FAR registry URL'
     required: true
+  far-write-token:
+    description: 'Value of the FAR write header; the header is not sent when empty'
+    required: false
+    default: ''
+  far-write-header:
+    description: 'Name of the FAR write header'
+    required: false
+    default: 'x-far-write-token'
 outputs:
   unpublish-status:
     description: 'Success/failure status (success | failure)'
@@ -24,13 +32,39 @@ runs:
       env:
         DESCRIPTOR_ID: ${{ inputs.descriptor-id }}
         FAR_API_URL: "${{ inputs.far-url }}/applications"
+        FAR_WRITE_TOKEN: ${{ inputs.far-write-token }}
+        FAR_WRITE_HEADER: ${{ inputs.far-write-header }}
       run: |
         set -eo pipefail
+
+        if [[ ! "$DESCRIPTOR_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+          echo "::error::Invalid descriptor ID: $DESCRIPTOR_ID"
+          echo "status=failure" >> "$GITHUB_OUTPUT"
+          exit 1
+        fi
+
+        if [[ -n "$FAR_WRITE_TOKEN" ]]; then
+          echo "::add-mask::$FAR_WRITE_TOKEN"
+          if [[ ! "$FAR_WRITE_HEADER" =~ ^[A-Za-z0-9-]+$ || "$FAR_WRITE_TOKEN" == *[$'\r\n']* ]]; then
+            echo "::error::Invalid far-write-header or far-write-token"
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+        fi
+
+        curl_config() {
+          if [[ -n "$FAR_WRITE_TOKEN" ]]; then
+            local value="${FAR_WRITE_TOKEN//\\/\\\\}"
+            value="${value//\"/\\\"}"
+            printf 'header = "%s: %s"\n' "$FAR_WRITE_HEADER" "$value"
+          fi
+        }
+
         echo "::notice::Unpublishing application descriptor $DESCRIPTOR_ID from FAR"
 
         resp_file="$(mktemp)"
 
-        http_code="$(curl -sS -o "$resp_file" -w "%{http_code}" -X DELETE \
+        http_code="$(curl_config | curl -sS -K - -o "$resp_file" -w "%{http_code}" -X DELETE \
           -H "Content-Type: application/json" \
           "$FAR_API_URL/$DESCRIPTOR_ID")"
 
