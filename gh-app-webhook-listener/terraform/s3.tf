@@ -5,7 +5,6 @@ resource "aws_s3_bucket" "app_config" {
   tags = var.tags
 }
 
-# S3 bucket versioning
 resource "aws_s3_bucket_versioning" "app_config_versioning" {
   bucket = aws_s3_bucket.app_config.id
 
@@ -14,7 +13,6 @@ resource "aws_s3_bucket_versioning" "app_config_versioning" {
   }
 }
 
-# S3 bucket encryption
 resource "aws_s3_bucket_server_side_encryption_configuration" "app_config_encryption" {
   bucket = aws_s3_bucket.app_config.id
 
@@ -25,7 +23,6 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "app_config_encryp
   }
 }
 
-# S3 bucket public access block
 resource "aws_s3_bucket_public_access_block" "app_config_public_access" {
   bucket = aws_s3_bucket.app_config.id
 
@@ -35,7 +32,6 @@ resource "aws_s3_bucket_public_access_block" "app_config_public_access" {
   restrict_public_buckets = true
 }
 
-# S3 bucket policy
 resource "aws_s3_bucket_policy" "app_config_policy" {
   bucket = aws_s3_bucket.app_config.id
 
@@ -43,21 +39,24 @@ resource "aws_s3_bucket_policy" "app_config_policy" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect = "Allow"
-        Principal = {
-          AWS = local.lambda_role_arn
-        }
-        Action = [
-          "s3:GetObject",
-          "s3:ListBucket"
-        ]
-        Resource = [
-          aws_s3_bucket.app_config.arn,
-          "${aws_s3_bucket.app_config.arn}/*"
-        ]
+        Sid       = "AllowProcessorRead"
+        Effect    = "Allow"
+        Principal = { AWS = local.check_processor_role_arn }
+        Action    = ["s3:GetObject"]
+        Resource  = "${aws_s3_bucket.app_config.arn}/*"
+      },
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.app_config.arn, "${aws_s3_bucket.app_config.arn}/*"]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
       }
     ]
   })
+
+  depends_on = [aws_s3_bucket_public_access_block.app_config_public_access]
 }
 
 # Upload GitHub events configuration file if S3 is enabled
