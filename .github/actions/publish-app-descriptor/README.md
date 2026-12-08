@@ -16,6 +16,8 @@ This composite action publishes a FOLIO application descriptor JSON file to the 
 | `descriptor-artifact-name` | Name of artifact containing the descriptor (mutually exclusive with `descriptor-path`)   | No         | -        |
 | `descriptor-file-name`     | File name within the artifact (required if `descriptor-artifact-name` is provided)       | No         | -        |
 | `far-url`                  | FAR registry URL                                                                         | Yes        | -        |
+| `far-write-token`          | Value of the FAR write header; the header is not sent when empty                         | No         | `''`     |
+| `far-write-header`         | Name of the FAR write header                                                             | No         | `x-far-write-token` |
 
 ## Outputs
 
@@ -35,6 +37,7 @@ This composite action publishes a FOLIO application descriptor JSON file to the 
   with:
     descriptor-path: ./application-descriptor.json
     far-url: ${{ vars.FAR_URL }}
+    far-write-token: ${{ secrets.FAR_WRITE_TOKEN }}
 ```
 
 ### Example 2: Publish from artifact
@@ -69,5 +72,8 @@ This composite action publishes a FOLIO application descriptor JSON file to the 
 - Either `descriptor-path` OR `descriptor-artifact-name` must be provided (not both)
 - When using `descriptor-artifact-name`, `descriptor-file-name` is required
 - The action extracts the descriptor ID from the JSON file's `id` field to construct the descriptor URL
+- FAR accepts writes only with the write header. Its value is passed to curl through a config on stdin, not on
+  the command line, and is masked in the log. Keep it in `kitfox-github` secrets only: workflows that run in
+  application repositories must not publish
 - Publish failures will cause the action to exit with status code 1
 - Response body is logged to stderr on failures for debugging
