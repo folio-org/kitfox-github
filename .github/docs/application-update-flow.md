@@ -29,7 +29,7 @@ This workflow implements the core update flow for FOLIO applications. It coordin
 | `pr_labels`               | Comma-separated list of PR labels                    | No       | string  | `''`                |
 | `skip_interface_validation` | Skip module interface integrity validation         | No       | boolean | `false`             |
 | `skip_dependency_validation`| Dependency validation mode: `false` / `true` / `bypass` | No | string | `false`         |
-| `publish`                 | Whether to publish descriptor to FAR                 | No       | boolean | `true`              |
+| `publish`                 | Deprecated, ignored: `post-update-flow.yml` publishes (see [Publish Descriptor](#5-publish-descriptor)) | No | boolean | `true`     |
 | `build_number`            | Explicit build-number/suffix override (e.g. a commit hash); when set, overrides the computed offset+run-number | No | string | `''` |
 
 ### Outputs
@@ -43,7 +43,7 @@ This workflow implements the core update flow for FOLIO applications. It coordin
 | `updated_modules`         | List of updated modules                                                   |
 | `pr_created`              | Whether a PR was created                                                  |
 | `pr_url`                  | URL of created/updated PR                                                 |
-| `failure_reason`          | Reason for failure (version read, version bump, validation, or publishing errors) |
+| `failure_reason`          | Reason for failure (version read, version bump or validation errors)      |
 | `commit_sha`              | Commit SHA                                                                |
 | `error_category`          | Error classification (`NONE`, `INFRASTRUCTURE`, `POM_NOT_FOUND`, `INVALID_VERSION_FORMAT`, `MODULE_NOT_FOUND`, ...) |
 | `is_infrastructure_error` | Whether error is infrastructure-related (`true`/`false`)                  |
@@ -65,7 +65,7 @@ Passed via `secrets: inherit` from the caller; all are optional.
 | Secret                                     | Purpose                                                                 |
 |--------------------------------------------|-------------------------------------------------------------------------|
 | `EUREKA_HEADER_KEY` / `EUREKA_HEADER_VALUE` | Security header attached to okapi module-registry requests              |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | AWS credentials for reaching **S3 fallback module registries**. Exported to the `update-application` job as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; consumed only when a pom configures an `s3` fallback registry (feature builds). No-op for snapshot/release flows. See [Feature Build](https://github.com/folio-org/folio-app-template/blob/master/.github/docs/feature-build.md). |
+| `EUREKA_REGISTRY_S3_ACCESS_KEY_ID` / `EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY` | Read-only AWS credentials for the **S3 fallback module registry** (`eureka-application-registry`, prefix `descriptors/`). Exported to the `update-application` job as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; read by the generator's S3 client when the pom configures an `s3` fallback registry, which the `snapshot` branch poms do. See [Feature Build](https://github.com/folio-org/folio-app-template/blob/master/.github/docs/feature-build.md). |
 
 ## 🔄 Workflow Execution Flow
 
@@ -96,10 +96,10 @@ Uses the `generate-application-descriptor` action with `generation_mode: update`
 - Full module synchronization (add/remove/upgrade/downgrade)
 - Validates Docker images and NPM packages exist
 - Resolves modules missing from the primary registries via **fallback registries** when the pom
-  configures them (e.g. an `s3` bucket for custom feature-branch modules). The job exports
-  `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (from the `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`
-  secrets) so the generator's S3 client can read the bucket; this is inert unless an `s3` fallback
-  registry is configured. See [Feature Build](https://github.com/folio-org/folio-app-template/blob/master/.github/docs/feature-build.md).
+  configures them (e.g. the `s3` fallback registry in the `snapshot` branch poms). The job exports
+  `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (from the `EUREKA_REGISTRY_S3_ACCESS_KEY_ID` /
+  `EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY` secrets) so the generator's S3 client can read the bucket;
+  this is inert unless an `s3` fallback registry is configured. See [Feature Build](https://github.com/folio-org/folio-app-template/blob/master/.github/docs/feature-build.md).
 - Updates `application.lock.json` with resolved versions
 - Generates `update-result.json` with detailed change tracking
 - Creates state files for downstream processing
@@ -127,18 +127,16 @@ Uses the `generate-application-descriptor` action with `generation_mode: update`
 - Validates application dependencies integrity (if platform descriptor available)
 - Provides comprehensive error reporting
 
-### 5. Publish Descriptor (Conditional)
-**Job**: `publish-descriptor`
+### 5. Publish Descriptor
+This workflow does not publish to FAR, because it runs in the application repository and the FAR write header
+must not be available there. The `publish` input is ignored.
 
-**Execution Conditions**:
-- Validation passed
-- Not in dry-run mode
-- Not in PR mode (PRs don't publish to FAR)
-- `publish` is not set to `false`
+[`post-update-flow.yml`](post-update-flow.md) in `kitfox-github` publishes instead, dispatched by the webhook listener:
 
-**Process**:
-- Publishes application descriptor to FAR registry
-- Uses `publish-app-descriptor` action
+- **Direct-commit branches** (`need_pr: false`): on the push of `application.lock.json` (push mode).
+- **PR-mode branches** (`need_pr: true`): after the update PR is merged (PR mode).
+
+It follows the branch's `update-config.yml` entry (`publish`, `release`).
 
 ### 6. Commit Changes (Conditional)
 **Job**: `commit-changes`
@@ -178,16 +176,6 @@ Uses the `generate-application-descriptor` action with `generation_mode: update`
 **Commit Generation**:
 - Commits to update branch (creates if needed)
 - Uses source branch determined in prepare-context
-
-### 8. Cleanup on Failure (Conditional)
-**Job**: `cleanup-on-failure`
-
-**Execution Condition**: Commit failed after registry upload
-
-**Process**:
-- Removes uploaded descriptor from FAR registry
-- Uses `unpublish-app-descriptor` action
-- Provides failure context for troubleshooting
 
 ## 🔍 Module Version Discovery
 
@@ -356,8 +344,7 @@ jobs:
 - Allows multiple branches (e.g., `snapshot` + `R1-2025-ci`) to run simultaneously for the same app
 
 ### Rollback Capability
-- **Cleanup on Failure**: Removes published descriptors if commit fails
-- **Validation Gates**: Prevents invalid updates from being published
+- **Validation Gates**: Prevents invalid updates from being committed
 - **Dry-Run Safety**: No permanent changes in dry-run mode
 
 ## 🛡️ Error Handling
@@ -371,17 +358,12 @@ jobs:
 
 **Validation Failure**:
 - **Cause**: Application descriptor validation fails
-- **Response**: Workflow fails, descriptor not published
+- **Response**: Workflow fails, nothing is committed
 - **Recovery**: Review descriptor format and module compatibility
-
-**Publishing Failure**:
-- **Cause**: FAR API issues or descriptor problems
-- **Response**: Workflow fails, no commits made
-- **Recovery**: Check FAR API status and descriptor content
 
 **Commit Failure**:
 - **Cause**: Git conflicts or permission issues
-- **Response**: Published descriptor is removed (cleanup)
+- **Response**: Workflow fails, nothing is published
 - **Recovery**: Resolve conflicts manually or check permissions
 
 **PR Management Failure**:
@@ -479,13 +461,6 @@ Solution: Verify module versions exist in Docker Hub/NPM registry
 ```
 Error: Module interface integrity validation request failed (HTTP 400)
 Solution: Check application descriptor format and module compatibility
-```
-
-**FAR Publishing Failed**:
-```
-Error: Failed to publish application descriptor to FAR (HTTP 400)
-Behavior: Workflow fails, no commit is made
-Solution: Check the error message for specific module/interface issues
 ```
 
 **Git Permission Denied**:
