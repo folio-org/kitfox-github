@@ -10,7 +10,7 @@ This workflow automates GitHub Release creation for FOLIO application repositori
 
 The workflow can be triggered in two ways:
 
-1. **Automated**: Called by `post-merge-flow.yml` after a successful FAR publish
+1. **Automated**: Called by `post-update-flow.yml` after a successful FAR publish of a non-SNAPSHOT version
 2. **Manual**: Via `workflow_dispatch` wrapper in each app repo (`release-application-version.yml`)
 
 ## Workflow Interface
@@ -157,9 +157,9 @@ The `application-descriptor.json` release asset is:
 
 ## Usage Examples
 
-### Automated (from post-merge-flow)
+### Automated (from post-update-flow)
 
-Called automatically after a PR merge publishes to FAR:
+Called automatically after an update publishes to FAR (merged update PR or direct commit):
 
 ```yaml
 release:
@@ -255,7 +255,7 @@ gh api repos/folio-org/app-acquisitions/contents/application.lock.json \
 
 ## Related Documentation
 
-- **[Post-Merge Flow](post-merge-flow.md)**: Calls this workflow after FAR publish
+- **[Post-Update Flow](post-update-flow.md)**: Calls this workflow after FAR publish
 - **[Publish App Descriptor Action](../actions/publish-app-descriptor/README.md)**: FAR publishing
 - **[Release Preparation](release-preparation.md)**: Release branch creation
 - **[Application Update](application-update.md)**: Module version updates
