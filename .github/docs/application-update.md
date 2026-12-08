@@ -31,7 +31,7 @@ All branch-specific configuration (pre-release mode, build offsets, PR requireme
 | `pr_labels`               | Comma-separated list of PR labels                    | No       | string  | `''`                |
 | `skip_interface_validation` | Skip module interface integrity validation         | No       | boolean | `false`             |
 | `skip_dependency_validation`| Dependency validation mode: `false` / `true` / `bypass` | No | string | `false`         |
-| `publish`                 | Whether to publish descriptor to FAR                 | No       | boolean | `true`              |
+| `publish`                 | Deprecated, ignored: `post-update-flow.yml` publishes the committed descriptor | No | boolean | `true` |
 | `build_number`            | Explicit build-number/suffix override (e.g. a commit hash); when set, overrides the computed offset+run-number (forwarded to the flow) | No | string | `''` |
 | `is_scheduled`            | Whether this is a scheduled run                      | No       | boolean | `false`             |
 
@@ -48,7 +48,7 @@ All branch-specific configuration (pre-release mode, build offsets, PR requireme
 | `pr_created`              | Whether a PR was created (for need_pr mode)                               |
 | `pr_url`                  | URL of created/updated PR                                                 |
 | `commit_sha`              | Commit SHA of the update                                                  |
-| `failure_reason`          | Reason for failure (validation or publishing errors)                      |
+| `failure_reason`          | Reason for failure (validation errors)                                    |
 | `error_category`          | Error classification (`NONE`, `INFRASTRUCTURE`, `MODULE_NOT_FOUND`, etc.) |
 | `is_infrastructure_error` | Whether error is infrastructure-related (`true`/`false`)                  |
 | `dependency_validation_bypassed` | Whether dependency validation failure was bypassed                   |
