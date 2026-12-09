@@ -47,7 +47,8 @@ Features:
 
 | Variable                       | Description                          | Required |
 |--------------------------------|--------------------------------------|----------|
-| `EUREKA_CI_APP_ID`             | GitHub App ID for bypass actors      | Yes      |
+| `EUREKA_CI_APP_CLIENT_ID`      | GitHub App client ID for the App token | Yes    |
+| `EUREKA_CI_APP_ID`             | GitHub App ID for bypass actors and required-check integration | Yes |
 | `SLACK_NOTIF_CHANNEL`          | Team Slack notification channel      | No       |
 | `GENERAL_SLACK_NOTIF_CHANNEL`  | General Slack notification channel   | No       |
 
