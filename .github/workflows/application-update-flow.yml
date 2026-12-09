@@ -84,6 +84,17 @@ on:
         required: false
         type: string
         default: ''
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+      EUREKA_HEADER_KEY:
+        required: false
+      EUREKA_HEADER_VALUE:
+        required: false
+      EUREKA_REGISTRY_S3_ACCESS_KEY_ID:
+        required: false
+      EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY:
+        required: false
     outputs:
       updated:
         description: 'Whether the application was updated'
