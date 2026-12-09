@@ -24,7 +24,7 @@ This workflow implements the core update flow for FOLIO applications. It coordin
 | `descriptor_build_offset` | Offset for application artifact version              | No       | string  | `'100100000000000'` |
 | `rely_on_FAR`             | Whether to rely on FAR for dependencies              | No       | boolean | `false`             |
 | `dry_run`                 | Perform dry run without making changes               | No       | boolean | `false`             |
-| `use_github_app`          | Use GitHub App for authentication                    | No       | boolean | `false`             |
+| `use_github_app`          | Use the Eureka CI GitHub App token (target repository differs from the caller) | No | boolean | `false` |
 | `pr_reviewers`            | Comma-separated list of reviewers                    | No       | string  | `''`                |
 | `pr_labels`               | Comma-separated list of PR labels                    | No       | string  | `''`                |
 | `skip_interface_validation` | Skip module interface integrity validation         | No       | boolean | `false`             |
@@ -57,6 +57,18 @@ This workflow implements the core update flow for FOLIO applications. It coordin
 | `contents`        | write  | Repository content and branch access |
 | `pull-requests`   | write  | PR creation and management           |
 | `issues`          | write  | Issue and PR interaction             |
+
+### Authentication
+
+- **Called from the application repository** (`update-scheduler.yml`, `feature-build.yml` through
+  `application-update.yml`): `use_github_app` is `false`. Commits, pushes, the release PR and its labels use
+  `GITHUB_TOKEN` of that repository with the permissions above, and the commits are authored by `github-actions[bot]`.
+  Team reviewers cannot be requested with `GITHUB_TOKEN` (it has no organization members access); they are reported
+  in `failed_reviewers` and the update continues.
+- **Dispatched in kitfox-github for another repository** (`application-update.yml` via `workflow_dispatch`):
+  `application-update.yml` sets `use_github_app: true`. A GitHub App token limited to the target repository
+  (`contents`, `pull_requests`, `issues: write`, `members: read`) is used instead; it needs
+  `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` in kitfox-github.
 
 ### Secrets
 
@@ -287,13 +299,15 @@ jobs:
 
 ### With GitHub App Authentication
 
+Only for a workflow in kitfox-github that updates another repository; the App key exists only there.
+
 ```yaml
 jobs:
   update-application:
-    uses: folio-org/kitfox-github/.github/workflows/application-update-flow.yml@master
+    uses: ./.github/workflows/application-update-flow.yml
     with:
-      app_name: ${{ github.event.repository.name }}
-      repo: ${{ github.repository }}
+      app_name: app-acquisitions
+      repo: folio-org/app-acquisitions
       branch: 'snapshot'
       pre_release: 'only'
       workflow_run_number: ${{ github.run_number }}

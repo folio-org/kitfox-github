@@ -50,10 +50,10 @@ on:
         type: boolean
         default: false
       use_github_app:
-        description: 'Use GitHub App for authentication'
+        description: 'Use the Eureka CI GitHub App token; needed only when the target repository differs from the calling one. Otherwise github.token is used.'
         required: false
         type: boolean
-        default: true
+        default: false
       pr_reviewers:
         description: 'Comma-separated list of reviewers (users or teams with org/ prefix)'
         required: false
@@ -518,12 +518,17 @@ jobs:
     steps:
       - name: Generate App Token
         id: app-token
+        if: inputs.use_github_app
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ inputs.app_name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-members: read
 
       - name: Compare Application Versions
         id: compare
@@ -534,14 +539,14 @@ jobs:
           base-source: ${{ inputs.branch }}
           head-source-type: 'branch'
           head-source: ${{ inputs.update_branch }}
-          github-token: ${{ steps.app-token.outputs.token }}
+          github-token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Close Stale PR
         if: |
           steps.compare.outputs.has-changes == 'false' &&
           needs.prepare-context.outputs.pr_exists == 'true'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO: ${{ inputs.repo }}
           PR_NUMBER: ${{ needs.prepare-context.outputs.pr_number }}
         run: |
