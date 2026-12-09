@@ -11,13 +11,8 @@ resource "aws_api_gateway_rest_api" "webhook_api" {
   tags = var.tags
 }
 
-# With restrict_to_github_hooks only GitHub's webhook delivery addresses may call the endpoint.
-resource "aws_api_gateway_rest_api_policy" "webhook_api" {
-  count = var.restrict_to_github_hooks ? 1 : 0
-
-  rest_api_id = aws_api_gateway_rest_api.webhook_api.id
-
-  policy = jsonencode({
+locals {
+  webhook_api_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -31,6 +26,14 @@ resource "aws_api_gateway_rest_api_policy" "webhook_api" {
       }
     ]
   })
+}
+
+# With restrict_to_github_hooks only GitHub's webhook delivery addresses may call the endpoint.
+resource "aws_api_gateway_rest_api_policy" "webhook_api" {
+  count = var.restrict_to_github_hooks ? 1 : 0
+
+  rest_api_id = aws_api_gateway_rest_api.webhook_api.id
+  policy      = local.webhook_api_policy
 }
 
 resource "aws_api_gateway_resource" "webhook" {
@@ -86,7 +89,7 @@ resource "aws_api_gateway_deployment" "webhook_deployment" {
       aws_api_gateway_resource.webhook.id,
       aws_api_gateway_method.webhook_post.id,
       aws_api_gateway_integration.webhook_lambda.id,
-      one(aws_api_gateway_rest_api_policy.webhook_api[*].policy),
+      var.restrict_to_github_hooks ? local.webhook_api_policy : null,
     ]))
   }
 
