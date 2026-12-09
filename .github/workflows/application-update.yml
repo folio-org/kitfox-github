@@ -237,6 +237,7 @@ jobs:
       descriptor_build_offset: ${{ inputs.descriptor_build_offset }}
       rely_on_FAR: ${{ inputs.rely_on_FAR }}
       dry_run: ${{ inputs.dry_run }}
+      use_github_app: ${{ inputs.repo != github.repository }}
       pr_reviewers: ${{ inputs.pr_reviewers }}
       pr_labels: ${{ inputs.pr_labels }}
       skip_interface_validation: ${{ inputs.skip_interface_validation }}
