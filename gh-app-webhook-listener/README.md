@@ -68,6 +68,7 @@ The triggered workflow updates the check run status as it progresses.
 - GitHub App created and configured
 - Terraform installed (>= 1.11)
 - Python 3.11+ for local development
+- `bash`, `python` or `python3` with `pip`, and `zip` on the machine that runs Terraform (they build the check processor package)
 
 ### Quick Start
 
