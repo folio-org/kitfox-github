@@ -10,12 +10,14 @@ This directory contains the **workflow infrastructure** that powers FOLIO's dist
 
 ### Reusable Workflow Pattern
 
-All workflows in this repository follow the `workflow_call` pattern, enabling:
+Most workflows in this repository follow the `workflow_call` pattern, enabling:
 
 - **🔄 Cross-Repository Reuse**: Called from multiple FOLIO repositories
 - **🛡️ Security Separation**: Authorization handled by calling repositories
 - **📊 Result Aggregation**: Structured outputs for orchestrator consumption
 - **🧪 Testing Support**: Built-in dry-run capabilities for safe validation
+
+The platform workflows (`platform-*.yml`) are the exception: most of them run in this repository by `workflow_dispatch`. See [Platform Workflows (platform-lsp)](#platform-workflows-platform-lsp).
 
 ### Workflow Hierarchy
 
@@ -33,7 +35,7 @@ The workflows follow a layered architecture:
 │                        Flow Layer                           │
 │  • application-update-flow.yml                              │
 │  • release-application-version-flow.yml                     │
-│  • release-pr-check.yml                                     │
+│  • platform-release-pr-check.yml                            │
 └─────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -46,14 +48,15 @@ The workflows follow a layered architecture:
 ### Distributed Coordination Model
 
 ```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│  Orchestrator   │    │  Shared Infra   │    │  Worker Repos   │
-│  (platform-lsp) │───▶│  (kitfox-github)│◀───│  (app-*)        │
-│                 │    │                 │    │                 │
-│ • Authorization │    │ • Reusable      │    │ • Execution     │
-│ • Coordination  │    │   Workflows     │    │ • Reporting     │
-│ • Aggregation   │    │ • Actions       │    │ • Notifications │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
+│  Platform repo  │    │  kitfox-github   │    │  Worker Repos   │
+│  (platform-lsp) │───▶│                  │◀───│  (app-*)        │
+│                 │    │ • Platform       │    │                 │
+│ • Descriptor    │    │   orchestrators  │    │ • Execution     │
+│ • Thin caller   │    │ • Reusable       │    │ • Reporting     │
+│   (release-scan)│    │   workflows      │    │ • Notifications │
+│                 │    │ • Actions        │    │                 │
+└─────────────────┘    └──────────────────┘    └─────────────────┘
 ```
 
 ## 📋 Available Workflows
@@ -192,29 +195,65 @@ The workflows follow a layered architecture:
 - Used in cleanup-on-failure scenarios
 - Comprehensive error handling
 
-#### Release PR Check
-**File**: [`release-pr-check.yml`](https://github.com/folio-org/platform-lsp/blob/master/.github/workflows/release-pr-check.yml) — lives in `folio-org/platform-lsp`, not in this repository
-**Purpose**: Automated validation of platform release pull requests
-**Documentation**: [Release PR Check Guide](https://github.com/folio-org/platform-lsp/blob/master/.github/docs/release-pr-check.md)
-**Trigger**: `workflow_dispatch` (called from GitHub App webhook)
-**Check context**: `eureka-ci/release-platform-validation`, published as the Eureka CI App
+## Platform Workflows (platform-lsp)
 
-**Key Features**:
-- PR validation and commit verification
-- Release configuration validation
-- Label-based conditional execution
-- Application descriptor generation and validation
-- GitHub Checks API integration with interactive re-run buttons
-- Real-time status updates on PR commits
-- Platform descriptor integration for validation context
-- Intelligent error handling (404 vs real errors)
-- Slack notifications to team and general channels
+The CI for [`folio-org/platform-lsp`](https://github.com/folio-org/platform-lsp) lives in this repository. Workflows are `workflows/platform-*.yml`; their composite actions are under [`actions/platform/`](actions/platform/).
+**Documentation**: [Platform CI Documentation Index](docs/platform/README.md)
 
-**Workflow**:
-1. **Pre-Check**: Validates PR existence, commit membership, and release configuration
-2. **Application Check**: Generates and validates application descriptor
-3. **Notifications**: Sends status updates to configured Slack channels
-4. **Summary**: Generates comprehensive workflow summary
+| Workflow | Trigger | Runs in | Documentation |
+|----------|---------|---------|---------------|
+| [`platform-release-scan.yml`](workflows/platform-release-scan.yml) | `workflow_call` from platform-lsp `release-scan.yml` (hourly cron and manual dispatch) | platform-lsp | [Release Scan](docs/platform/platform-release-scan.md) |
+| [`platform-release-update.yml`](workflows/platform-release-update.yml) | `workflow_call` from `platform-release-scan.yml`, one call per configured branch | platform-lsp | [Release Update](docs/platform/platform-release-update.md) |
+| [`platform-release-update-flow.yml`](workflows/platform-release-update-flow.yml) | `workflow_call` from `platform-release-update.yml` | platform-lsp | [Release Update Flow](docs/platform/platform-release-update-flow.md) |
+| [`platform-release-pr-check.yml`](workflows/platform-release-pr-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `pull_request`, `check_suite` and `check_run` events | kitfox-github | [Release PR Check](docs/platform/platform-release-pr-check.md) |
+| [`platform-merge-queue-check.yml`](workflows/platform-merge-queue-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `merge_group` events | kitfox-github | [Merge Queue Check](docs/platform/platform-merge-queue-check.md) |
+| [`platform-post-merge-flow.yml`](workflows/platform-post-merge-flow.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `pull_request` `closed` | kitfox-github | [Post-Merge Flow](docs/platform/platform-post-merge-flow.md) |
+| [`platform-application-update.yml`](workflows/platform-application-update.yml) | Manual `workflow_dispatch` | kitfox-github | [Application Update](docs/platform/platform-application-update.md) |
+| [`platform-release-preparation.yml`](workflows/platform-release-preparation.yml) | Manual `workflow_dispatch` | kitfox-github | [Release Preparation](docs/platform/platform-release-preparation.md) |
+| [`platform-post-release-bump.yml`](workflows/platform-post-release-bump.yml) | Manual `workflow_dispatch` | kitfox-github | [Post-Release Bump](docs/platform/platform-post-release-bump.md) |
+| [`platform-toggle-app-workflow.yml`](workflows/platform-toggle-app-workflow.yml) | Manual `workflow_dispatch` | kitfox-github | [Toggle App Workflow](docs/platform/platform-toggle-app-workflow.md) |
+
+**Access model**:
+- The release scan chain runs in platform-lsp context with its `github.token`. Commits and pull requests are made by `github-actions[bot]`. platform-lsp holds no GitHub App key.
+- The webhook-dispatched workflows check out `folio-org/platform-lsp` explicitly. Each job mints its own Eureka CI App token, scoped to the `platform-lsp` repository and to the permissions that job needs (for example `checks: write` for check runs, `contents: write` for branch cleanup).
+- The Stripes build in `platform-release-pr-check.yml` and `platform-merge-queue-check.yml` runs in a job with `permissions: {}` and no secrets.
+- The check run name stays `eureka-ci/release-platform-validation`, published as the Eureka CI App.
+- The manual workflows have no approval job. Only the Kitfox team and organization admins can run workflows in this repository.
+
+**What stays in platform-lsp**: the thin `release-scan.yml` caller, `release-package.yml` with the `folio-release-creator` and `slack-notification` actions, `.github/update-config.yml`, and `.github/templates/update-config.yml.template` (read from platform-lsp `master` by `platform-release-preparation.yml`). See [platform-lsp CI](https://github.com/folio-org/platform-lsp/blob/master/.github/CI.md).
+
+### Secrets and Variables for Platform Workflows
+
+**kitfox-github repository secrets**:
+
+| Secret | Used by |
+|--------|---------|
+| `EUREKA_CI_APP_KEY` | Eureka CI App private key. Webhook-dispatched workflows and `platform-toggle-app-workflow.yml` mint tokens with it; `platform-application-update.yml`, `platform-release-preparation.yml` and `platform-post-release-bump.yml` pass it to the reusable flows they call |
+| `EUREKA_CI_SLACK_BOT_TOKEN` | Slack notifications from the kitfox-github platform workflows |
+| `JENKINS_USER`, `JENKINS_API_TOKEN` | Deployment step of `platform-merge-queue-check.yml` |
+| `EUREKA_HEADER_KEY`, `EUREKA_HEADER_VALUE` | `platform-application-update.yml`, passed to `application-update-flow.yml` |
+| `EUREKA_REGISTRY_S3_ACCESS_KEY_ID`, `EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY` | `platform-application-update.yml`, passed to `application-update-flow.yml` |
+
+**kitfox-github repository variables**:
+
+| Variable | Used by |
+|----------|---------|
+| `EUREKA_CI_APP_CLIENT_ID` | Client ID of the Eureka CI App, paired with `EUREKA_CI_APP_KEY` |
+| `FAR_URL` | `platform-release-pr-check.yml`, `platform-merge-queue-check.yml`, and `application-update-flow.yml` when called by `platform-application-update.yml` |
+| `JENKINS_URL` | Deployment step of `platform-merge-queue-check.yml` |
+| `GENERAL_SLACK_NOTIF_CHANNEL` | General Slack channel for the kitfox-github platform workflows |
+
+**platform-lsp secrets and variables** (used by the release scan chain, which runs in platform-lsp context):
+
+| Name | Kind | Used by |
+|------|------|---------|
+| `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | Secret | Eureka component version lookups; passed explicitly by `release-scan.yml` |
+| `EUREKA_CI_SLACK_BOT_TOKEN` | Secret | Release update notifications; passed explicitly by `release-scan.yml` |
+| `FAR_URL` | Variable | Required by `platform-release-update-flow.yml`; must be an `https` URL, otherwise input validation fails |
+| `GENERAL_SLACK_NOTIF_CHANNEL` | Variable | `platform-release-update.yml` notifications |
+| `SLACK_NOTIF_CHANNEL` | Variable | Team channel; looked up through the API by the platform workflows |
+
+The `vars` and `secrets` contexts of a reusable workflow resolve in the caller. The release scan chain therefore reads platform-lsp values, not kitfox-github ones.
 
 ## 🔧 Universal Actions
 
@@ -365,6 +404,13 @@ Workflows implement comprehensive error handling:
 - **[Publish Application Descriptor](actions/publish-app-descriptor/README.md)**: Publish descriptors to FAR
 - **[Unpublish Application Descriptor](actions/unpublish-app-descriptor/README.md)**: Remove descriptors from FAR
 
+#### Platform (platform-lsp)
+- **[Platform CI Documentation Index](docs/platform/README.md)**: Overview of the platform workflows
+- **[Snapshot Flow](docs/platform/snapshot-flow.md)** and **[Release Flow](docs/platform/release-flow.md)**: Architecture guides
+- **[Release Scan](docs/platform/platform-release-scan.md)**, **[Release Update](docs/platform/platform-release-update.md)**, **[Release Update Flow](docs/platform/platform-release-update-flow.md)**: Hourly platform branch updates
+- **[Release PR Check](docs/platform/platform-release-pr-check.md)**, **[Merge Queue Check](docs/platform/platform-merge-queue-check.md)**, **[Post-Merge Flow](docs/platform/platform-post-merge-flow.md)**: Webhook-dispatched validation and cleanup
+- **[Application Update](docs/platform/platform-application-update.md)**, **[Release Preparation](docs/platform/platform-release-preparation.md)**, **[Post-Release Bump](docs/platform/platform-post-release-bump.md)**, **[Toggle App Workflow](docs/platform/platform-toggle-app-workflow.md)**: Manual orchestrators
+
 
 ### Implementation References
 
@@ -375,5 +421,5 @@ Workflows implement comprehensive error handling:
 ---
 
 **Infrastructure Team**: Kitfox DevOps
-**Last Updated**: September 2026
+**Last Updated**: December 2026
 **Purpose**: Workflow Implementation and Usage Guide
