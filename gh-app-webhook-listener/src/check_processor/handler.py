@@ -14,9 +14,16 @@ from common.workflow_trigger import WorkflowTrigger
 
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
-_s3 = boto3.client("s3")
+_s3_client = None
+
+
+def _s3():
+    global _s3_client
+    if _s3_client is None:
+        _s3_client = boto3.client("s3")
+    return _s3_client
 
 
 # =============================
@@ -60,17 +67,30 @@ class NormalizedEvent:
 # Config loading
 # =============================
 
-def load_config_from_s3(bucket: Optional[str], key: Optional[str]) -> Dict[str, Any]:
-    if not bucket or not key:
-        logger.error("CONFIG_BUCKET_NAME or CONFIG_FILE_KEY missing")
-        return {}
+def load_config() -> Dict[str, Any]:
+    """Load the events configuration from LOCAL_CONFIG_PATH, else from S3.
 
-    try:
-        obj = _s3.get_object(Bucket=bucket, Key=key)
-        return json.loads(obj["Body"].read().decode("utf-8"))
-    except Exception as e:
-        logger.error("Failed to load config from S3: %s", e, exc_info=True)
-        return {}
+    Raises on any failure so the SQS messages are retried and dead-lettered instead of being dropped.
+    """
+    local_path = os.environ.get("LOCAL_CONFIG_PATH")
+    if local_path:
+        with open(local_path, encoding="utf-8") as f:
+            config = json.load(f)
+    else:
+        bucket = os.environ.get("CONFIG_BUCKET_NAME")
+        key = os.environ.get("CONFIG_FILE_KEY", "github_events_config.json")
+        if not bucket or not key:
+            raise RuntimeError("CONFIG_BUCKET_NAME or CONFIG_FILE_KEY missing")
+        obj = _s3().get_object(Bucket=bucket, Key=key)
+        config = json.loads(obj["Body"].read().decode("utf-8"))
+
+    if not isinstance(config, dict) or not config.get("event_mappings"):
+        raise RuntimeError("Events configuration has no event_mappings")
+    return config
+
+
+def allowed_dispatch_repositories() -> List[str]:
+    return [r for r in os.environ.get("DISPATCH_ALLOWED_REPOSITORIES", "").split(",") if r.strip()]
 
 
 # =============================
@@ -386,15 +406,10 @@ def find_matching_workflows(ev: NormalizedEvent, config: Dict[str, Any]) -> List
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     logger.info("Processing %d SQS records", len(event.get("Records", [])))
 
-    config = load_config_from_s3(
-        os.environ.get("CONFIG_BUCKET_NAME"),
-        os.environ.get("CONFIG_FILE_KEY", "github_events_config.json"),
-    )
-    if not config:
-        return {"statusCode": 500, "body": json.dumps({"error": "Config not found"})}
+    config = load_config()
 
     github_client = GitHubClient()
-    workflow_trigger = WorkflowTrigger(github_client)
+    workflow_trigger = WorkflowTrigger(github_client, allowed_dispatch_repositories())
 
     processed = 0
     errors = 0

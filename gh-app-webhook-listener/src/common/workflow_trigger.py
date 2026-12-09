@@ -1,163 +1,80 @@
-import logging
+import fnmatch
 import json
-from typing import Dict, Any, Optional
+import logging
+import re
+from typing import Any, Dict, Iterable, Optional
+
 from .github_client import GitHubClient
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
+WORKFLOW_FILE_PATTERN = re.compile(r'^[A-Za-z0-9._-]+\.ya?ml$')
+
+
+class DispatchNotAllowed(Exception):
+    """The dispatch target is not in the allowlist or the workflow name is invalid."""
+
+
 class WorkflowTrigger:
-    """Handles triggering GitHub Actions workflows via the GitHub API"""
+    """Dispatches GitHub Actions workflows, only in allowlisted repositories."""
 
-    def __init__(self, github_client: GitHubClient):
+    def __init__(self, github_client: GitHubClient, allowed_repositories: Iterable[str]):
         """
-        Initialize the WorkflowTrigger with a GitHub client
-
         Args:
-            github_client: Authenticated GitHub client instance
+            github_client: GitHub client acting as the App installation
+            allowed_repositories: owner/name of the repositories where dispatching is allowed; wildcards allowed
         """
         self.github_client = github_client
+        self.allowed_repositories = tuple(r.strip().lower() for r in allowed_repositories if r.strip())
+
+    def is_allowed(self, owner: str, repo: str) -> bool:
+        target = f"{owner}/{repo}".lower()
+        if '*' in target or '?' in target or '[' in target:
+            return False
+        return any(fnmatch.fnmatchcase(target, pattern) for pattern in self.allowed_repositories)
 
     def trigger_workflow(self, owner: str, repo: str, workflow_file: str,
-                        ref: str = "main", inputs: Dict[str, Any] = None) -> bool:
+                         ref: str = "main", inputs: Optional[Dict[str, Any]] = None) -> bool:
         """
-        Trigger a GitHub Actions workflow
-
-        Args:
-            owner: Repository owner
-            repo: Repository name
-            workflow_file: Workflow file path (e.g., ".github/workflows/ci.yml")
-            ref: Git reference (branch, tag, or commit SHA)
-            inputs: Workflow input parameters
-
-        Returns:
-            True if successful.
+        Dispatch a workflow with workflow_dispatch.
 
         Raises:
-            Exception: Re-raises on failure so the caller can react (e.g. let the
-                SQS message fail and be retried / dead-lettered) instead of the
-                dispatch being silently dropped.
+            DispatchNotAllowed: the repository is not allowlisted or the workflow name is invalid.
+            Exception: any API failure is re-raised so the SQS message is retried and dead-lettered
+                instead of the dispatch being silently dropped.
         """
+        if not self.is_allowed(owner, repo):
+            raise DispatchNotAllowed(f"Dispatch to {owner}/{repo} is not allowed")
+
+        workflow_id = workflow_file.lstrip('/').split('/')[-1]
+        if not WORKFLOW_FILE_PATTERN.match(workflow_id):
+            raise DispatchNotAllowed(f"Invalid workflow file name: {workflow_file!r}")
+
+        payload: Dict[str, Any] = {"ref": ref}
+        if inputs:
+            payload["inputs"] = inputs
+
+        logger.info(f"Triggering workflow {workflow_id} in {owner}/{repo} on ref {ref}")
+        logger.debug(f"Workflow trigger payload: {json.dumps(payload)}")
+
         try:
-            # Remove leading slash if present
-            if workflow_file.startswith('/'):
-                workflow_file = workflow_file[1:]
-
-            # Extract just the workflow filename (GitHub API needs filename, not full path)
-            # e.g., ".github/workflows/pr-check.yml" -> "pr-check.yml"
-            workflow_id = workflow_file.split('/')[-1]
-
-            # Prepare the request payload
-            payload = {
-                "ref": ref
-            }
-
-            if inputs:
-                payload["inputs"] = inputs
-
-            logger.info(f"Triggering workflow {workflow_file} in {owner}/{repo} on ref {ref}")
-            logger.debug(f"Workflow trigger payload: {json.dumps(payload)}")
-
-            # Trigger the workflow using workflow_dispatch event
-            endpoint = f"repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
-            response = self.github_client.make_request(
+            self.github_client.make_request(
                 method="POST",
-                endpoint=endpoint,
-                json=payload
+                endpoint=f"repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+                repository=repo,
+                json=payload,
             )
-
-            # GitHub returns 204 No Content for successful workflow dispatch
-            # make_request() will have raised an exception if the request failed
-            # If we got here, the request was successful
-            logger.info(f"Successfully triggered workflow {workflow_file}")
-            return True
-
         except Exception as e:
-            # Log rich error detail, then re-raise so the failure is not swallowed.
-            if hasattr(e, 'response') and e.response is not None:
+            if getattr(e, 'response', None) is not None:
                 try:
-                    error_details = e.response.json()
-                    logger.error(f"Error triggering workflow {workflow_file}: {e.response.status_code} - {error_details}")
+                    details = e.response.json()
                 except Exception:
-                    logger.error(f"Error triggering workflow {workflow_file}: {e.response.status_code} - {e.response.text}")
+                    details = e.response.text
+                logger.error(f"Error triggering workflow {workflow_id}: {e.response.status_code} - {details}")
             else:
-                logger.error(f"Error triggering workflow {workflow_file}: {e}", exc_info=True)
+                logger.error(f"Error triggering workflow {workflow_id}: {e}", exc_info=True)
             raise
 
-    def get_workflow_runs(self, owner: str, repo: str, workflow_id: str = None,
-                         status: str = None, limit: int = 10) -> Optional[Dict[str, Any]]:
-        """
-        Get workflow runs for a repository
-
-        Args:
-            owner: Repository owner
-            repo: Repository name
-            workflow_id: Optional workflow ID to filter by
-            status: Optional status to filter by (e.g., "in_progress", "completed")
-            limit: Maximum number of runs to return
-
-        Returns:
-            List of workflow runs if successful, None otherwise
-        """
-        try:
-            endpoint = f"repos/{owner}/{repo}/actions/runs"
-            params = {
-                "per_page": limit
-            }
-
-            if workflow_id:
-                params["workflow_id"] = workflow_id
-
-            if status:
-                params["status"] = status
-
-            response = self.github_client.make_request(
-                method="GET",
-                endpoint=endpoint,
-                params=params
-            )
-
-            if response:
-                return response.get("workflow_runs", [])
-
-            return None
-
-        except Exception as e:
-            logger.error(f"Error getting workflow runs: {e}", exc_info=True)
-            return None
-
-    def get_workflow_run_status(self, owner: str, repo: str, run_id: int) -> Optional[Dict[str, Any]]:
-        """
-        Get the status of a specific workflow run
-
-        Args:
-            owner: Repository owner
-            repo: Repository name
-            run_id: Workflow run ID
-
-        Returns:
-            Workflow run details if successful, None otherwise
-        """
-        try:
-            endpoint = f"repos/{owner}/{repo}/actions/runs/{run_id}"
-
-            response = self.github_client.make_request(
-                method="GET",
-                endpoint=endpoint
-            )
-
-            if response:
-                return {
-                    "id": response.get("id"),
-                    "status": response.get("status"),
-                    "conclusion": response.get("conclusion"),
-                    "html_url": response.get("html_url"),
-                    "created_at": response.get("created_at"),
-                    "updated_at": response.get("updated_at")
-                }
-
-            return None
-
-        except Exception as e:
-            logger.error(f"Error getting workflow run status: {e}", exc_info=True)
-            return None
+        logger.info(f"Successfully triggered workflow {workflow_id}")
+        return True

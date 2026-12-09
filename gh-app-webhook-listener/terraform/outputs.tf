@@ -1,6 +1,6 @@
 output "webhook_url" {
-  description = "The URL for the GitHub webhook endpoint"
-  value       = "${aws_api_gateway_stage.app.invoke_url}/webhook"
+  description = "The URL for the GitHub webhook endpoint (the custom domain when Route53 is enabled, since the execute-api endpoint is then disabled)"
+  value       = var.enable_route53 ? "https://${var.route53_record_name}.${var.route53_zone_name}/webhook" : "${aws_api_gateway_stage.app.invoke_url}/webhook"
 }
 
 output "api_gateway_id" {

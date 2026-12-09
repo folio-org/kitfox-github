@@ -90,8 +90,9 @@ terraform apply \
 
 ## Using SSM Parameter Store and Existing IAM Roles
 
-When the credentials must stay out of the Terraform state, or IAM roles may only be created outside this stack, keep
-the credentials in SSM Parameter Store and point the stack at existing roles.
+Set `credentials_store = "ssm"` to keep the credentials in SSM Parameter Store instead of Secrets Manager. Use existing
+roles only where IAM roles may not be created by this stack; otherwise the stack creates one least-privilege role per
+function.
 
 ### 1. Provide the parameters
 
@@ -140,7 +141,7 @@ terraform plan -var-file=environments/my-app.tfvars
 terraform apply -var-file=environments/my-app.tfvars
 ```
 
-The plan contains no `aws_secretsmanager_*`, `random_password` or `aws_iam_role*` resources. If a parameter neither
+With an existing role the plan contains no `aws_secretsmanager_*` or `aws_iam_role*` resources. If a parameter neither
 exists nor gets a value, the plan fails. To rotate a credential, pass the new value (or update the parameter
 directly, if the stack does not manage it); the Lambdas read it on the next invocation, no redeploy is needed.
 
@@ -177,9 +178,10 @@ The DNS record will automatically point to your API Gateway endpoint.
 ### Important Notes
 
 - **Existing Zone Required**: Route 53 integration requires an existing hosted zone in your AWS account
-- **Record Type**: Creates a CNAME record pointing to your API Gateway endpoint
+- **Record Type**: Creates an alias A record pointing to the API Gateway custom domain
 - **DNS Propagation**: DNS changes may take a few minutes to propagate
-- **TTL**: The TTL is set to 300 seconds (5 minutes) by default
+- **Default endpoint**: with `disable_execute_api_endpoint = true` the API answers only on the custom domain; point the
+  GitHub App webhook URL there before enabling it
 
 ### Example with Custom Domain
 

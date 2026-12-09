@@ -5,6 +5,7 @@ resource "aws_sqs_queue" "check_suite" {
   message_retention_seconds  = 86400  # 1 day
   max_message_size           = 262144 # 256 KB
   receive_wait_time_seconds  = 10     # Long polling
+  sqs_managed_sse_enabled    = true
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.check_suite_dlq.arn
@@ -18,6 +19,7 @@ resource "aws_sqs_queue" "check_suite" {
 resource "aws_sqs_queue" "check_suite_dlq" {
   name                      = "${var.app_name}-check-suite-dlq"
   message_retention_seconds = 1209600 # 14 days
+  sqs_managed_sse_enabled   = true
 
   tags = var.tags
 }
@@ -52,28 +54,4 @@ resource "aws_cloudwatch_metric_alarm" "check_suite_dlq_not_empty" {
   alarm_actions       = [aws_sns_topic.check_suite_dlq_alerts.arn]
   ok_actions          = [aws_sns_topic.check_suite_dlq_alerts.arn]
   tags                = var.tags
-}
-
-# SQS Queue Policy
-resource "aws_sqs_queue_policy" "check_suite_policy" {
-  queue_url = aws_sqs_queue.check_suite.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Principal = {
-          Service = "lambda.amazonaws.com"
-        }
-        Action = [
-          "sqs:SendMessage",
-          "sqs:ReceiveMessage",
-          "sqs:DeleteMessage",
-          "sqs:GetQueueAttributes"
-        ]
-        Resource = aws_sqs_queue.check_suite.arn
-      }
-    ]
-  })
 }

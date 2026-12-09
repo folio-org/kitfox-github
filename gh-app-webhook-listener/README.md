@@ -68,6 +68,7 @@ The triggered workflow updates the check run status as it progresses.
 - GitHub App created and configured
 - Terraform installed (>= 1.11)
 - Python 3.11+ for local development
+- `bash`, `python` or `python3` with `pip`, and `zip` on the machine that runs Terraform (they build the check processor package)
 
 ### Quick Start
 
@@ -136,7 +137,7 @@ dead-letter queue and notifies the `<app_name>-check-suite-dlq-alerts` SNS topic
 | `route53_zone_name`   | Existing Route 53 hosted zone domain | `ci.folio.org`    | `""`     |
 | `route53_record_name` | DNS record name to create            | `eureka-ci`       | `""`     |
 
-When Route 53 is enabled, it will create a CNAME record in your existing hosted zone. For example:
+When Route 53 is enabled, it will create an alias A record in your existing hosted zone. For example:
 - Zone: `ci.folio.org`
 - Record: `eureka-ci`
 - Result: `eureka-ci.ci.folio.org` → Your API Gateway endpoint
@@ -150,10 +151,15 @@ When Route 53 is enabled, it will create a CNAME record in your existing hosted 
 | `github_app_id_ssm_parameter`          | Parameter with the App ID; used instead of `github_app_id` when set         | `""`             |
 | `github_installation_id_ssm_parameter` | Parameter with the installation ID; used instead of `github_installation_id` when set | `""`   |
 | `ssm_kms_key_arn`                      | KMS key of the SecureString parameters; empty means `alias/aws/ssm`         | `""`             |
+| `secret_recovery_window_days`          | Recovery window of the Secrets Manager secrets                              | `7`              |
 
-- **`secretsmanager`** (default): the stack creates the `<app_name>-webhook-secret` and `<app_name>-github-private-key`
-  secrets and writes their values from `github_webhook_secret` (or a generated one) and `github_private_key` /
-  `github_private_key_path`.
+With either store the credential values never reach the Terraform state: they are written through write-only
+attributes, and only a short hash of each value is kept to detect changes.
+
+- **`secretsmanager`** (default): the stack creates the `<app_name>-webhook-secret` and `<app_name>-github-private-key` secrets
+  and writes a new version (`secret_string_wo`) when `github_webhook_secret` or `github_private_key` /
+  `github_private_key_path` is passed. Without a passed value the secret must already hold one. A deleted secret can be
+  restored during `secret_recovery_window_days`. Each secret's resource policy admits only the function that reads it.
 - **`ssm`**: the stack creates no secrets. The private key (PEM) and the webhook secret (equal to the one configured
   in the GitHub App) live in two SecureString parameters, which the Lambdas read at runtime
   (`GITHUB_PRIVATE_KEY_SSM_PARAMETER`, `WEBHOOK_SECRET_SSM_PARAMETER`). For each of them:
@@ -165,8 +171,8 @@ When Route 53 is enabled, it will create a CNAME record in your existing hosted 
   | no  | yes | the existing parameter is used as is                 |
   | no  | no  | `terraform plan` fails                               |
 
-  A passed value is written through a write-only attribute (`value_wo`) and never reaches the Terraform state; only a
-  short hash of it is kept to detect changes. A parameter written by the stack has `prevent_destroy`: before
+  A passed value is written through a write-only attribute (`value_wo`). A parameter written by the stack has
+  `prevent_destroy`: before
   `terraform destroy`, or before you stop passing its value, run
   `terraform state rm 'aws_ssm_parameter.webhook_secret[0]'` (or `github_private_key[0]`). The parameter then stays
   in Parameter Store.
@@ -184,12 +190,22 @@ When Route 53 is enabled, it will create a CNAME record in your existing hosted 
 | `api_gateway_cloudwatch_role_arn` | Existing role for API Gateway CloudWatch logging                          | `""`    |
 | `manage_api_gateway_account`      | Whether the stack manages the account-level API Gateway CloudWatch setting | `true` |
 
-Use these where IAM roles may only be created outside this stack. An existing Lambda execution role must trust
-`lambda.amazonaws.com` and allow:
-- `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`;
+Without `lambda_execution_role_arn` the stack creates one role per function, each with only what that function uses:
+
+| Role | Permissions |
+|------|-------------|
+| `<app_name>-webhook-handler-role` | write to its own log group; `sqs:SendMessage` on the queue; read the webhook secret |
+| `<app_name>-check-processor-role` | write to its own log group; receive and delete from the queue; `s3:GetObject` on the configuration bucket; read the App private key |
+
+Both trust only `lambda.amazonaws.com` from this account. The log groups are created by the stack before the
+functions, so neither role can create log groups.
+
+Use the variables above where IAM roles may only be created outside this stack. An existing Lambda execution role must
+trust `lambda.amazonaws.com` and allow:
+- `logs:CreateLogStream`, `logs:PutLogEvents` on the two function log groups;
 - `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` on the
-  `<app_name>-check-suite-queue` queue;
-- `s3:GetObject`, `s3:ListBucket` on the `<app_name>-config-<account_id>` bucket and its objects;
+  `<app_name>-check-suite-queue` queue (the queue has no resource policy);
+- `s3:GetObject` on the objects of the `<app_name>-config-<account_id>` bucket;
 - reading the credentials:
   - `secretsmanager:GetSecretValue` on the two secrets, or
   - `ssm:GetParameter` on the two parameters and `kms:Decrypt` on their KMS key (for `alias/aws/ssm`, condition
@@ -201,6 +217,21 @@ An existing API Gateway role must trust `apigateway.amazonaws.com` and have the
 The API Gateway CloudWatch role (`aws_api_gateway_account`) is a single setting shared by every REST API in the
 account and region. If it is already managed elsewhere, set `manage_api_gateway_account = false`: the stack then
 neither changes that setting nor creates the API Gateway role.
+
+#### Request filtering and dispatch limits
+| Variable                               | Description                                                                 | Default |
+|----------------------------------------|-----------------------------------------------------------------------------|---------|
+| `restrict_to_github_hooks`             | Admit only GitHub's webhook delivery addresses (API Gateway resource policy); leave off when deliveries do not come from github.com, e.g. GitHub Enterprise with its own egress | `false` |
+| `github_hooks_cidrs`                   | CIDRs admitted with `restrict_to_github_hooks`; empty = the `hooks` list of `https://api.github.com/meta`, read at plan time | `[]` |
+| `allowed_org`                          | Only deliveries for repositories of this owner are accepted; empty = no check | `""`  |
+| `dispatch_allowed_repositories`        | `owner/name` patterns the processor may dispatch to; empty = the targets of the events configuration file at deploy time | `[]` |
+| `disable_execute_api_endpoint`         | Make the API reachable only through the custom domain                       | `false` |
+| `api_throttling_rate_limit` / `api_throttling_burst_limit` | Stage throttling                                        | `20` / `40` |
+| `webhook_handler_reserved_concurrency` / `check_processor_reserved_concurrency` | Reserved concurrency; `null` = unreserved | `null` |
+| `log_retention_days`                   | Retention of the Lambda and API access log groups                           | `90`    |
+
+GitHub's delivery addresses change rarely; with `restrict_to_github_hooks` re-run `terraform apply` when the `hooks`
+list of the meta API changes.
 
 ### GitHub Events Configuration
 
@@ -389,8 +420,8 @@ gh-app-webhook-listener/
 │   │   ├── example.tfvars
 │   │   ├── eureka-ci.tfvars
 │   │   └── github_events_config.json
-│   ├── locals.tf        # Credentials store and IAM role selection
-│   ├── lambda.tf        # Shared Lambda resources
+│   ├── locals.tf        # Credentials store, IAM role selection, dispatch allowlist
+│   ├── lambda.tf        # Per-function IAM roles
 │   ├── lambda_webhook_handler.tf  # Webhook handler config
 │   ├── lambda_check_processor.tf  # Check processor config
 │   ├── api_gateway.tf   # API Gateway configuration
@@ -403,7 +434,9 @@ gh-app-webhook-listener/
 ├── config/              # Application configuration templates
 │   └── github_events_config.example.json
 ├── scripts/             # Build and deployment scripts
-│   └── package_lambda.py # Manual packaging script
+│   ├── package_lambda.py # Manual packaging script
+│   └── check_app_auth.py # Manual check of the App credentials
+├── tests/               # Unit tests (python -m unittest, run from tests/)
 └── build/               # Generated Lambda packages (gitignored)
 ```
 
@@ -412,17 +445,18 @@ gh-app-webhook-listener/
 The Lambda functions are separated for optimal performance:
 
 1. **webhook_handler**: Lightweight function that validates incoming webhooks
-   - Dependencies: boto3 only
-   - Responsibilities: Webhook signature validation, SQS queuing
+   - Dependencies: boto3 from the Lambda runtime only; packaged without an install step
+   - Responsibilities: webhook validation (see [Security](#security)), SQS queuing
 
 2. **check_processor**: Processes events and interacts with GitHub API
    - Dependencies: boto3, requests, PyJWT
-   - Responsibilities: GitHub API calls, workflow triggering, check run management
+   - Responsibilities: matching events to the configured workflows, workflow dispatch. A configuration that cannot be
+     loaded fails the invocation, so the messages are retried and dead-lettered instead of dropped
 
-3. **common**: Shared utilities used by both functions
-   - `credentials.py`: reads the App private key from SSM Parameter Store or Secrets Manager
-   - `github_client.py`: GitHub API client with JWT authentication and transient-error retry
-   - `workflow_trigger.py`: Workflow dispatch logic and event mapping (raises on failure so a failed dispatch is retried/dead-lettered, not swallowed)
+3. **common**: Shared utilities used by the check processor
+   - `credentials.py`: reads the App private key from SSM Parameter Store or Secrets Manager, cached per instance
+   - `github_client.py`: GitHub API client with JWT authentication, repository-scoped tokens, timeouts and transient-error retry
+   - `workflow_trigger.py`: workflow dispatch, limited to the allowlisted repositories (raises on failure so a failed dispatch is retried/dead-lettered, not swallowed)
 
 ## Monitoring
 
@@ -433,10 +467,33 @@ The Lambda functions are separated for optimal performance:
 
 ## Security
 
-- Webhook signatures are validated using HMAC-SHA256
-- GitHub App private key stored in AWS Secrets Manager or an SSM SecureString parameter
-- All sensitive data encrypted at rest and in transit
-- IAM roles follow least privilege principle
+**Endpoint**
+- With `restrict_to_github_hooks`, the API Gateway resource policy admits only GitHub's webhook delivery addresses
+  (`hooks` from the meta API).
+- Stage throttling; access logs record request metadata only, never headers or bodies.
+- The custom domain requires TLS 1.2; `disable_execute_api_endpoint` removes the default endpoint.
+
+**Webhook handler**
+- The HMAC-SHA256 signature is checked against the raw body, after base64 decoding when API Gateway encodes it.
+- Bodies over 240 KB are rejected (the payload is forwarded to SQS, whose limit is 256 KB).
+- Only routed event types are queued (`pull_request`, `push`, `check_suite`, `check_run`, `merge_group`,
+  `workflow_run`); `ping` is answered, other events are ignored.
+- A delivery for another App installation, or for another owner than `allowed_org`, is rejected.
+- Request bodies, headers and signatures are not logged.
+
+**Check processor**
+- Every installation token is limited to the target repository and to `actions: write`.
+- Workflows are dispatched only to repositories in the dispatch allowlist, which is fixed at deploy time from
+  `dispatch_allowed_repositories` or the events configuration file. A configuration changed later in S3 cannot
+  redirect a dispatch elsewhere.
+- All GitHub API calls have a timeout; `Retry-After` is honoured up to 30 seconds.
+
+**Credentials and infrastructure**
+- The App private key and the webhook secret live in SSM SecureString parameters or Secrets Manager, written
+  write-only: they are not stored in the Terraform state.
+- One IAM role per function, each limited to its own resources (see [Existing IAM roles](#existing-iam-roles)).
+- The queues use SQS-managed encryption and have no resource policy; the configuration bucket is private, encrypted,
+  versioned and requires TLS.
 
 ## Customization
 
@@ -512,5 +569,5 @@ terraform apply -var-file=environments/prod-app.tfvars
 1. Fork the repository
 2. Create a feature branch
 3. Make your changes
-4. Run tests: `python tests/test_local.py`
+4. Run tests: `cd tests && python -m unittest`
 5. Submit a pull request

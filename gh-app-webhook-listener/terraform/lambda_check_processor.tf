@@ -6,7 +6,6 @@ locals {
   pip_platform   = local.lambda_arch == "arm64" ? "manylinux_2_17_aarch64" : "manylinux_2_17_x86_64"
   py_ver         = "312"
   py_abi         = "cp312"
-  python_bin     = "python"
 }
 
 # Clean and prepare check processor build directory
@@ -22,7 +21,7 @@ resource "null_resource" "check_processor_prep" {
   }
 
   provisioner "local-exec" {
-    command = <<-EOT
+    command     = <<-EOT
       rm -rf "${local.build_root}/check_processor_build" "${local.build_root}/check_processor_wheels"
       mkdir -p "${local.build_root}/check_processor_build" "${local.build_root}/check_processor_wheels"
     EOT
@@ -39,7 +38,7 @@ resource "null_resource" "check_processor_copy" {
   }
 
   provisioner "local-exec" {
-    command = <<-EOT
+    command     = <<-EOT
       cp -r "${local.src_dir}/check_processor" "${local.build_root}/check_processor_build/"
       cp -r "${local.src_dir}/common" "${local.build_root}/check_processor_build/"
     EOT
@@ -58,7 +57,7 @@ resource "null_resource" "check_processor_config_copy" {
   }
 
   provisioner "local-exec" {
-    command = <<-EOT
+    command     = <<-EOT
       mkdir -p "${local.build_root}/check_processor_build/config"
       cp "${var.github_events_config_file}" "${local.build_root}/check_processor_build/config/github_events_config.json"
     EOT
@@ -75,16 +74,17 @@ resource "null_resource" "check_processor_deps" {
   }
 
   provisioner "local-exec" {
-    command = <<-EOT
+    command     = <<-EOT
       set -euo pipefail
       export MSYS2_ARG_CONV_EXCL="*"
 
       WHEEL_DIR="${local.build_root}/check_processor_wheels"
       BUILD_DIR="${local.build_root}/check_processor_build"
       REQ_FILE="${local.src_dir}/check_processor/requirements.txt"
+      PY="$(command -v python || command -v python3)"
 
       if [ -f "$REQ_FILE" ]; then
-        ${local.python_bin} -m pip download --only-binary=:all: \
+        "$PY" -m pip download --only-binary=:all: \
           --platform ${local.pip_platform} \
           --python-version ${local.py_ver} \
           --implementation cp \
@@ -92,7 +92,7 @@ resource "null_resource" "check_processor_deps" {
           -d "$WHEEL_DIR" -r "$REQ_FILE"
       fi
 
-      ${local.python_bin} - "$WHEEL_DIR" "$BUILD_DIR" <<'PY'
+      "$PY" - "$WHEEL_DIR" "$BUILD_DIR" <<'PY'
 import sys, os, glob, zipfile
 wheel_dir, build_dir = sys.argv[1], sys.argv[2]
 os.makedirs(build_dir, exist_ok=True)
@@ -117,15 +117,17 @@ resource "null_resource" "check_processor_zip" {
   }
 
   provisioner "local-exec" {
-    command = <<-EOT
+    command     = <<-EOT
       if [ ! -d "${local.build_root}/check_processor_build" ]; then
         echo "Build directory missing, creating placeholder..."
         exit 0
       fi
 
+      rm -f "${local.build_root}/check_processor.zip"
       cd "${local.build_root}/check_processor_build" && \
       zip -r "../check_processor.zip" . \
         -x "__pycache__/*" \
+        -x "*/__pycache__/*" \
         -x "*.pyc" \
         -x "*.pyd" \
         -x "*.dll" \
@@ -139,33 +141,44 @@ resource "null_resource" "check_processor_zip" {
   }
 }
 
-# Lambda function for check processor
+resource "aws_cloudwatch_log_group" "check_processor_logs" {
+  name              = "/aws/lambda/${local.check_processor_function_name}"
+  retention_in_days = var.log_retention_days
+
+  tags = var.tags
+}
+
 resource "aws_lambda_function" "check_processor" {
-  filename         = "${local.build_root}/check_processor.zip"
-  function_name    = "${var.app_name}-check-processor"
-  role             = local.lambda_role_arn
-  handler          = "check_processor.handler.handler"
-  source_code_hash = null_resource.check_processor_zip.triggers.src_hash
-  runtime          = local.lambda_runtime
-  architectures    = [local.lambda_arch]
-  timeout          = var.lambda_timeout
-  memory_size      = var.lambda_memory
+  filename                       = "${local.build_root}/check_processor.zip"
+  function_name                  = local.check_processor_function_name
+  role                           = local.check_processor_role_arn
+  handler                        = "check_processor.handler.handler"
+  source_code_hash               = null_resource.check_processor_zip.triggers.src_hash
+  runtime                        = local.lambda_runtime
+  architectures                  = [local.lambda_arch]
+  timeout                        = var.lambda_timeout
+  memory_size                    = var.lambda_memory
+  reserved_concurrent_executions = var.check_processor_reserved_concurrency
 
   environment {
     variables = merge({
-      GITHUB_APP_ID          = local.github_app_id
-      GITHUB_INSTALLATION_ID = local.github_installation_id
-      CONFIG_BUCKET_NAME     = var.github_events_config_s3_enabled ? aws_s3_bucket.app_config.id : ""
-      CONFIG_FILE_KEY        = var.github_events_config_s3_enabled ? "github_events_config.json" : ""
-      LOCAL_CONFIG_PATH      = var.github_events_config_s3_enabled ? "" : "/var/task/config/github_events_config.json"
-      ENVIRONMENT            = terraform.workspace
-      LOG_LEVEL              = "INFO"
+      GITHUB_APP_ID                 = local.github_app_id
+      GITHUB_INSTALLATION_ID        = local.github_installation_id
+      CONFIG_BUCKET_NAME            = var.github_events_config_s3_enabled ? aws_s3_bucket.app_config.id : ""
+      CONFIG_FILE_KEY               = var.github_events_config_s3_enabled ? "github_events_config.json" : ""
+      LOCAL_CONFIG_PATH             = var.github_events_config_s3_enabled ? "" : "/var/task/config/github_events_config.json"
+      DISPATCH_ALLOWED_REPOSITORIES = join(",", local.dispatch_allowed_repositories)
+      ENVIRONMENT                   = terraform.workspace
+      LOG_LEVEL                     = "INFO"
     }, local.credential_env_processor)
   }
 
   depends_on = [
     null_resource.check_processor_zip,
-    aws_ssm_parameter.github_private_key
+    aws_cloudwatch_log_group.check_processor_logs,
+    aws_iam_role_policy.check_processor,
+    aws_ssm_parameter.github_private_key,
+    aws_secretsmanager_secret_version.github_private_key_version
   ]
 
   lifecycle {
@@ -178,14 +191,6 @@ resource "aws_lambda_function" "check_processor" {
       error_message = "Set github_installation_id or github_installation_id_ssm_parameter."
     }
   }
-
-  tags = var.tags
-}
-
-# CloudWatch Log Group for check processor
-resource "aws_cloudwatch_log_group" "check_processor_logs" {
-  name              = "/aws/lambda/${aws_lambda_function.check_processor.function_name}"
-  retention_in_days = var.log_retention_days
 
   tags = var.tags
 }

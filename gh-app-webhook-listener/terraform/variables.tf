@@ -45,7 +45,7 @@ variable "github_private_key" {
 }
 
 variable "credentials_store" {
-  description = "Where the GitHub App private key and webhook secret live: \"secretsmanager\" (created and populated by this stack) or \"ssm\" (existing SecureString parameters, read by the Lambdas at runtime)."
+  description = "Where the GitHub App private key and webhook secret live: \"secretsmanager\" or \"ssm\" (SecureString parameters). Either way the values are written write-only and never stored in the Terraform state."
   type        = string
   default     = "secretsmanager"
 
@@ -85,10 +85,70 @@ variable "ssm_kms_key_arn" {
   default     = ""
 }
 
+variable "secret_recovery_window_days" {
+  description = "Recovery window of the Secrets Manager secrets (credentials_store = \"secretsmanager\"): a deleted secret can be restored during this period."
+  type        = number
+  default     = 7
+}
+
 variable "lambda_execution_role_arn" {
-  description = "Existing IAM role for both Lambda functions. When set, the stack does not create the Lambda role or its inline policy; the role must already grant what the functions need (see README)."
+  description = "Existing IAM role for both Lambda functions. When set, the stack creates no IAM roles for the functions and the role must grant what both need (see README). When empty, the stack creates a separate least-privilege role for each function."
   type        = string
   default     = ""
+}
+
+variable "allowed_org" {
+  description = "GitHub organization whose webhook deliveries are accepted; deliveries for other owners are rejected. Empty disables the check."
+  type        = string
+  default     = ""
+}
+
+variable "dispatch_allowed_repositories" {
+  description = "Repositories (owner/name, wildcards allowed) in which the processor may dispatch workflows. Empty means the targets of the events configuration file, resolved at deploy time; a later change of the configuration in S3 cannot add targets."
+  type        = list(string)
+  default     = []
+}
+
+variable "disable_execute_api_endpoint" {
+  description = "Disable the default execute-api endpoint so the API is reachable only through the custom domain (requires enable_route53)."
+  type        = bool
+  default     = false
+}
+
+variable "restrict_to_github_hooks" {
+  description = "Admit only GitHub's webhook delivery addresses to the endpoint (API Gateway resource policy). Leave off when the deliveries do not come from github.com, e.g. GitHub Enterprise with its own egress."
+  type        = bool
+  default     = false
+}
+
+variable "github_hooks_cidrs" {
+  description = "CIDRs admitted when restrict_to_github_hooks is on. Empty means the hooks list from https://api.github.com/meta, read at plan time."
+  type        = list(string)
+  default     = []
+}
+
+variable "webhook_handler_reserved_concurrency" {
+  description = "Reserved concurrency of the webhook handler Lambda; null leaves it unreserved"
+  type        = number
+  default     = null
+}
+
+variable "check_processor_reserved_concurrency" {
+  description = "Reserved concurrency of the check processor Lambda; null leaves it unreserved"
+  type        = number
+  default     = null
+}
+
+variable "api_throttling_rate_limit" {
+  description = "Steady-state request rate limit (requests per second) of the API Gateway stage"
+  type        = number
+  default     = 20
+}
+
+variable "api_throttling_burst_limit" {
+  description = "Burst limit of the API Gateway stage"
+  type        = number
+  default     = 40
 }
 
 variable "api_gateway_cloudwatch_role_arn" {
@@ -136,7 +196,7 @@ variable "dlq_alarm_emails" {
 variable "log_retention_days" {
   description = "CloudWatch logs retention in days"
   type        = number
-  default     = 7
+  default     = 90
 }
 
 variable "tags" {

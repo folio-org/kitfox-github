@@ -18,6 +18,7 @@ resource "aws_api_gateway_domain_name" "webhook_domain" {
 
   domain_name              = "${var.route53_record_name}.${var.route53_zone_name}"
   regional_certificate_arn = data.aws_acm_certificate.existing[0].arn
+  security_policy          = "TLS_1_2"
 
   endpoint_configuration {
     types = ["REGIONAL"]
