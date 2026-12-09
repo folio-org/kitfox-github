@@ -25,6 +25,7 @@ The workflow can be triggered in two ways:
 | `base_branch`   | Branch to checkout and release from         | No       | string  | `''`      |
 | `release_notes` | Release notes body text                     | No       | string  | `''`      |
 | `dry_run`       | Simulate without creating tag/release       | No       | boolean | `false`   |
+| `use_github_app` | Use the Eureka CI GitHub App token (target repository differs from the caller) | No | boolean | `false` |
 
 ### Outputs
 
@@ -40,22 +41,29 @@ The workflow can be triggered in two ways:
 
 | Permission | Level | Purpose                    |
 |------------|-------|----------------------------|
-| `contents` | read  | Read repository content    |
+| `contents` | write | Create the tag and release with `GITHUB_TOKEN` |
 
-Note: Tag and release creation use the GitHub App Token, not `GITHUB_TOKEN`.
+### Authentication
+
+- **Called from the application repository** (`release-application-version.yml` in `app-*`): `use_github_app` stays
+  `false`, the tag and release are created with `GITHUB_TOKEN`, and the team channel comes from
+  `vars.SLACK_NOTIF_CHANNEL` of that repository.
+- **Called from kitfox-github** (`post-update-flow.yml`): `use_github_app: true`. A GitHub App token limited to the
+  target repository creates the release (`contents: write`) and reads its `SLACK_NOTIF_CHANNEL`
+  (`actions_variables: read`).
 
 ### Secrets
 
 | Secret                      | Description                       | Required |
 |-----------------------------|-----------------------------------|----------|
-| `EUREKA_CI_APP_KEY`         | GitHub App private key            | Yes      |
+| `EUREKA_CI_APP_KEY`         | GitHub App private key            | With `use_github_app` |
 | `EUREKA_CI_SLACK_BOT_TOKEN` | Slack bot token for notifications | Yes      |
 
 ### Variables
 
 | Variable                      | Description                        | Required |
 |-------------------------------|------------------------------------|----------|
-| `EUREKA_CI_APP_ID`            | GitHub App ID                      | Yes      |
+| `EUREKA_CI_APP_CLIENT_ID`     | GitHub App client ID               | With `use_github_app` |
 | `SLACK_NOTIF_CHANNEL`         | Team Slack notification channel    | No       |
 | `GENERAL_SLACK_NOTIF_CHANNEL` | General Slack notification channel | No       |
 
