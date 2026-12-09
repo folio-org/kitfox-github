@@ -202,9 +202,9 @@
           "branches": "*",
           "workflows": [
             {
-              "owner": "{owner}",
-              "repository": "{repository}",
-              "workflow_file": "release-pr-check.yml",
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-release-pr-check.yml",
               "ref": "master",
               "inputs": {
                 "repo_owner": "{owner}",
@@ -227,9 +227,9 @@
           "branches": "*",
           "workflows": [
             {
-              "owner": "{owner}",
-              "repository": "{repository}",
-              "workflow_file": "post-merge-flow.yml",
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-post-merge-flow.yml",
               "ref": "master",
               "inputs": {
                 "repo_owner": "{owner}",
@@ -254,9 +254,9 @@
           "branches": "*",
           "workflows": [
             {
-              "owner": "{owner}",
-              "repository": "{repository}",
-              "workflow_file": "release-pr-check.yml",
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-release-pr-check.yml",
               "ref": "master",
               "inputs": {
                 "repo_owner": "{owner}",
@@ -279,9 +279,9 @@
           "branches": "*",
           "workflows": [
             {
-              "owner": "{owner}",
-              "repository": "{repository}",
-              "workflow_file": "release-pr-check.yml",
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-release-pr-check.yml",
               "ref": "master",
               "inputs": {
                 "repo_owner": "{owner}",
@@ -304,9 +304,9 @@
           "branches": "*",
           "workflows": [
             {
-              "owner": "{owner}",
-              "repository": "{repository}",
-              "workflow_file": "merge-queue-check.yml",
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-merge-queue-check.yml",
               "ref": "master",
               "inputs": {
                 "repo_owner": "{owner}",
