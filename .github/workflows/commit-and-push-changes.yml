@@ -46,6 +46,10 @@ on:
         type: boolean
         default: false
 
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+
     outputs:
       commit_sha:
         description: 'SHA of the created commit'
