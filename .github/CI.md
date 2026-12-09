@@ -112,7 +112,12 @@ The workflows follow a layered architecture:
 - SNAPSHOT version guard
 - Built-in Slack notifications and workflow summary
 - Dry-run mode for testing
-- Called automatically from post-merge-flow or manually via per-app-repo wrapper
+- Called automatically from post-update-flow or manually via per-app-repo wrapper
+
+#### Post-Update Flow
+**File**: [`post-update-flow.yml`](workflows/post-update-flow.yml)
+**Purpose**: Runs after an update lands on an application branch (merged update PR or direct commit): publishes the descriptor to FAR, deletes the update branch and creates a release, as `update-config.yml` allows; dispatched by the webhook listener
+**Documentation**: [Post-Update Flow Guide](docs/post-update-flow.md)
 
 **Key Features**:
 - Coordinates update, verification, and commit operations
@@ -172,6 +177,7 @@ The workflows follow a layered architecture:
 
 **Key Features**:
 - Publishes validated descriptors to FAR
+- Sends the FAR write header from `far-write-token` without putting it on the command line
 - Supports artifact and file path inputs
 - Unique temporary directories to avoid conflicts
 - Comprehensive error handling
@@ -348,6 +354,7 @@ Workflows implement comprehensive error handling:
 #### Flow Layer
 - **[Application Update Flow](docs/application-update-flow.md)**: Core application update flow implementation
 - **[Release Application Version Flow](docs/release-application-version-flow.md)**: GitHub Release creation with tagging and asset upload
+- **[Post-Update Flow](docs/post-update-flow.md)**: FAR publishing, update branch cleanup and release after an update lands
 
 #### Core Utilities
 - **[Commit and Push Changes](docs/commit-and-push-changes.md)**: Git operations management

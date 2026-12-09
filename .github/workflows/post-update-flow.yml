@@ -1,7 +1,7 @@
-name: Post-Merge Flow
+name: Post-Update Flow
 
 run-name: >-
-  Post-merge • PR #${{ inputs.pr_number }} • ${{ inputs.repo_name }}
+  Post-update • ${{ inputs.repo_name }} • ${{ inputs.pr_number != '' && format('PR #{0}', inputs.pr_number) || inputs.branch }}
 
 on:
   workflow_dispatch:
@@ -14,21 +14,21 @@ on:
         description: 'Repository name'
         required: true
         type: string
-      pr_number:
-        description: 'Pull request number'
+      branch:
+        description: 'Branch the update landed on: the PR base branch or the pushed branch'
         required: true
         type: string
       head_sha:
-        description: 'Head commit SHA that was merged'
+        description: 'PR head commit (PR mode) or pushed commit (push mode)'
         required: true
         type: string
-      base_branch:
-        description: 'Base branch the PR was merged into'
+      pr_number:
+        description: 'Pull request number; empty for a direct commit (push mode)'
         required: false
         type: string
         default: ''
       merged:
-        description: 'Whether the PR was merged (true/false)'
+        description: 'Whether the PR was merged (true/false); PR mode only'
         required: false
         type: string
         default: 'false'
@@ -36,130 +36,165 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: post-update-${{ inputs.repo_owner }}-${{ inputs.repo_name }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+env:
+  REPO_OWNER: ${{ inputs.repo_owner }}
+  REPO_NAME: ${{ inputs.repo_name }}
+  BRANCH: ${{ inputs.branch }}
+  HEAD_SHA: ${{ inputs.head_sha }}
+  PR_NUMBER: ${{ inputs.pr_number }}
+  MERGED: ${{ inputs.merged }}
+
 jobs:
   pre-check:
-    name: Pre-Check Merge Status
+    name: Pre-Check
     runs-on: ubuntu-latest
     outputs:
-      should_process: ${{ steps.validate-config.outputs.should_process || steps.check-merge.outputs.should_process }}
-      skip_reason: ${{ steps.validate-config.outputs.skip_reason || steps.check-merge.outputs.skip_reason }}
-      base_branch: ${{ steps.pr-info.outputs.base_ref || inputs.base_branch }}
+      mode: ${{ steps.mode.outputs.mode }}
+      should_process: ${{ steps.validate-config.outputs.should_process || steps.mode.outputs.should_process }}
+      skip_reason: ${{ steps.validate-config.outputs.skip_reason || steps.mode.outputs.skip_reason }}
+      base_branch: ${{ steps.validate-config.outputs.target_branch }}
       head_branch: ${{ steps.pr-info.outputs.head_ref }}
       update_branch: ${{ steps.validate-config.outputs.update_branch }}
       publish: ${{ steps.validate-config.outputs.publish }}
       release: ${{ steps.validate-config.outputs.release }}
       release_notes: ${{ steps.build-notes.outputs.notes }}
     steps:
-      - name: Check Merge Status
-        id: check-merge
+      - name: Validate Inputs
         run: |
-          if [[ "${{ inputs.merged }}" != "true" ]]; then
-            echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=PR was closed but not merged" >> "$GITHUB_OUTPUT"
-            echo "::notice::PR #${{ inputs.pr_number }} was closed without merging, skipping"
+          if [[ "$REPO_OWNER" != "folio-org" || ! "$REPO_NAME" =~ ^app-[a-z0-9-]+$ ]]; then
+            echo "::error::Unsupported repository: $REPO_OWNER/$REPO_NAME"
+            exit 1
+          fi
+          if [[ ! "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ || "$BRANCH" == *..* || "$BRANCH" == -* ]]; then
+            echo "::error::Invalid branch name: $BRANCH"
+            exit 1
+          fi
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::head_sha must be a full commit SHA"
+            exit 1
+          fi
+          if [[ -n "$PR_NUMBER" && ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::pr_number must be a number"
+            exit 1
+          fi
+
+      - name: Determine Mode
+        id: mode
+        run: |
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "mode=push" >> "$GITHUB_OUTPUT"
+            echo "::notice::Direct commit $HEAD_SHA to $BRANCH"
             exit 0
           fi
-          echo "should_process=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::PR #${{ inputs.pr_number }} was merged, proceeding with post-merge processing"
 
-      - name: Generate GitHub App Token
-        id: app-token
-        if: steps.check-merge.outputs.should_process == 'true'
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
-          private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
-          owner: ${{ inputs.repo_owner }}
-          repositories: ${{ inputs.repo_name }}
+          echo "mode=pr" >> "$GITHUB_OUTPUT"
+          if [[ "$MERGED" != "true" ]]; then
+            echo "should_process=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=PR was closed but not merged" >> "$GITHUB_OUTPUT"
+            echo "::notice::PR #$PR_NUMBER was closed without merging, skipping"
+            exit 0
+          fi
+          echo "::notice::PR #$PR_NUMBER was merged into $BRANCH"
 
       - name: Get Pull Request Information
         id: pr-info
-        if: steps.check-merge.outputs.should_process == 'true'
+        if: steps.mode.outputs.mode == 'pr' && steps.mode.outputs.should_process != 'false'
         uses: folio-org/kitfox-github/.github/actions/get-pr-info@master
         with:
           repository: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           pr_number: ${{ inputs.pr_number }}
-          github_token: ${{ steps.app-token.outputs.token }}
+          github_token: ${{ github.token }}
 
       - name: Get Update Configuration
         id: get-config
-        if: steps.check-merge.outputs.should_process == 'true'
+        if: steps.mode.outputs.should_process != 'false'
         uses: folio-org/kitfox-github/.github/actions/get-update-config@master
         with:
           repo: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           branch: master
-          github_token: ${{ steps.app-token.outputs.token }}
+          github_token: ${{ github.token }}
 
       - name: Validate Configuration
         id: validate-config
-        if: steps.check-merge.outputs.should_process == 'true'
+        if: steps.mode.outputs.should_process != 'false'
         env:
-          TARGET_BRANCH: ${{ steps.pr-info.outputs.base_ref || inputs.base_branch }}
+          MODE: ${{ steps.mode.outputs.mode }}
+          TARGET_BRANCH: ${{ steps.pr-info.outputs.base_ref || inputs.branch }}
           HEAD_BRANCH: ${{ steps.pr-info.outputs.head_ref }}
           CONFIG_EXISTS: ${{ steps.get-config.outputs.config_exists }}
           ENABLED: ${{ steps.get-config.outputs.enabled }}
-          RELEASE_BRANCHES: ${{ steps.get-config.outputs.branches }}
           BRANCH_CONFIG: ${{ steps.get-config.outputs.branch_config }}
         run: |
-          if [[ "$CONFIG_EXISTS" != "true" ]]; then
+          set -eo pipefail
+          echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+
+          skip() {
+            echo "::notice::Skipping: $1"
             echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=Release configuration file not found" >> "$GITHUB_OUTPUT"
-            echo "::warning::Configuration file not found: .github/update-config.yml"
+            echo "skip_reason=$1" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+
+          [[ "$CONFIG_EXISTS" == "true" ]] || skip "Update configuration file not found"
+          [[ "$ENABLED" == "true" ]] || skip "Updates are disabled in configuration"
+
+          BRANCH_ENTRY=$(jq -c --arg branch "$TARGET_BRANCH" '.[] | select(.branch == $branch)' <<<"$BRANCH_CONFIG")
+          [[ -n "$BRANCH_ENTRY" ]] || skip "Branch $TARGET_BRANCH is not enabled in configuration"
+
+          NEED_PR=$(jq -r '.need_pr' <<<"$BRANCH_ENTRY")
+          UPDATE_BRANCH=$(jq -r '.update_branch // empty' <<<"$BRANCH_ENTRY")
+          PUBLISH=$(jq -r '.publish' <<<"$BRANCH_ENTRY")
+          RELEASE=$(jq -r '.release' <<<"$BRANCH_ENTRY")
+
+          if [[ "$MODE" == "pr" ]]; then
+            [[ "$NEED_PR" == "true" ]] || skip "Branch $TARGET_BRANCH is not configured for PR-based updates"
+            [[ "$HEAD_BRANCH" == "$UPDATE_BRANCH" ]] || skip "PR head branch '$HEAD_BRANCH' does not match configured update branch '$UPDATE_BRANCH'"
+          else
+            [[ "$NEED_PR" != "true" ]] || skip "Branch $TARGET_BRANCH uses update PRs; the run for the merged PR handles it"
           fi
 
-          if [[ "$ENABLED" != "true" ]]; then
-            echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=Release scanning is disabled in configuration" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release scanning is disabled"
+          {
+            echo "update_branch=$UPDATE_BRANCH"
+            echo "publish=$PUBLISH"
+            echo "release=$RELEASE"
+            echo "should_process=true"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::Processing $TARGET_BRANCH ($MODE mode, publish: $PUBLISH, release: $RELEASE)"
+
+      - name: Resolve Compared Commits
+        id: commits
+        if: steps.validate-config.outputs.should_process == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.mode.outputs.mode }}
+          PR_BASE_SHA: ${{ steps.pr-info.outputs.base_sha }}
+          PR_HEAD_SHA: ${{ steps.pr-info.outputs.current_head_sha }}
+        run: |
+          set -eo pipefail
+          if [[ "$MODE" == "pr" ]]; then
+            echo "base=$PR_BASE_SHA" >> "$GITHUB_OUTPUT"
+            echo "head=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          parent=$(gh api "repos/$REPO_OWNER/$REPO_NAME/commits/$HEAD_SHA" --jq '.parents[0].sha')
+          echo "base=$parent" >> "$GITHUB_OUTPUT"
+          echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
-          BRANCH_EXISTS=$(echo "$RELEASE_BRANCHES" | jq -r ".[] | select(. == \"$TARGET_BRANCH\")" 2>/dev/null)
-          if [ -z "$BRANCH_EXISTS" ]; then
-            echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=Target branch $TARGET_BRANCH is not configured for release scanning" >> "$GITHUB_OUTPUT"
-            echo "::notice::Branch $TARGET_BRANCH is not in release_branches configuration"
-            exit 0
-          fi
-
-          BRANCH_ENTRY=$(echo "$BRANCH_CONFIG" | jq -r ".[] | select(.branch == \"$TARGET_BRANCH\")")
-          NEED_PR=$(echo "$BRANCH_ENTRY" | jq -r ".need_pr // false")
-          UPDATE_BRANCH=$(echo "$BRANCH_ENTRY" | jq -r ".update_branch // empty")
-          PUBLISH=$(echo "$BRANCH_ENTRY" | jq -r 'if has("publish") then .publish else true end')
-          RELEASE=$(echo "$BRANCH_ENTRY" | jq -r 'if has("release") then .release else true end')
-
-          if [[ "$NEED_PR" != "true" ]]; then
-            echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=Branch $TARGET_BRANCH is not configured for PR-based updates" >> "$GITHUB_OUTPUT"
-            echo "::notice::Branch $TARGET_BRANCH has need_pr=false, skipping post-merge flow"
-            exit 0
-          fi
-
-          if [[ "$HEAD_BRANCH" != "$UPDATE_BRANCH" ]]; then
-            echo "should_process=false" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=PR head branch '$HEAD_BRANCH' does not match configured update branch '$UPDATE_BRANCH'" >> "$GITHUB_OUTPUT"
-            echo "::notice::Head branch '$HEAD_BRANCH' is not the configured update branch '$UPDATE_BRANCH', skipping"
-            exit 0
-          fi
-
-          echo "update_branch=$UPDATE_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
-          echo "should_process=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::Configuration validation successful for branch $TARGET_BRANCH (update_branch: $UPDATE_BRANCH, publish: $PUBLISH, release: $RELEASE)"
-
-      - name: Compare with Previous Release
+      - name: Compare with Previous State
         id: compare
         if: steps.validate-config.outputs.should_process == 'true'
         uses: folio-org/kitfox-github/.github/actions/compare-state-files@master
         with:
           repo: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           base-source-type: branch
-          base-source: ${{ steps.pr-info.outputs.base_sha }}
+          base-source: ${{ steps.commits.outputs.base }}
           head-source-type: branch
-          head-source: ${{ steps.pr-info.outputs.current_head_sha }}
-          github-token: ${{ steps.app-token.outputs.token }}
+          head-source: ${{ steps.commits.outputs.head }}
+          github-token: ${{ github.token }}
 
       - name: Build Release Notes
         id: build-notes
@@ -177,34 +212,28 @@ jobs:
           echo "$NOTES" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
 
-
   publish:
     name: Publish to FAR
     needs: pre-check
     if: needs.pre-check.outputs.should_process == 'true' && needs.pre-check.outputs.publish != 'false'
     runs-on: ubuntu-latest
     outputs:
-      publish_status: ${{ steps.publish.outputs.publish-status }}
-      descriptor_url: ${{ steps.publish.outputs.descriptor-url }}
+      publish_status: ${{ steps.publish.outputs.publish-status || (steps.far-check.outputs.exists == 'true' && 'success') || '' }}
+      already_published: ${{ steps.far-check.outputs.exists }}
+      descriptor_url: ${{ steps.publish.outputs.descriptor-url || steps.far-check.outputs.descriptor_url }}
       descriptor_id: ${{ steps.get-descriptor-id.outputs.descriptor_id }}
+      is_snapshot: ${{ steps.get-descriptor-id.outputs.is_snapshot }}
       descriptor_exists: ${{ steps.check-descriptor.outputs.exists }}
-      failure_reason: ${{ steps.check-descriptor.outputs.failure_reason || steps.publish.outputs.failure-reason }}
+      failure_reason: ${{ steps.check-descriptor.outputs.failure_reason || steps.far-check.outputs.failure_reason || steps.publish.outputs.failure-reason }}
     steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
-          private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
-          owner: ${{ inputs.repo_owner }}
-          repositories: ${{ inputs.repo_name }}
-
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
-          ref: ${{ needs.pre-check.outputs.base_branch }}
-          token: ${{ steps.app-token.outputs.token }}
+          ref: ${{ needs.pre-check.outputs.mode == 'push' && inputs.head_sha || needs.pre-check.outputs.base_branch }}
+          persist-credentials: false
+          sparse-checkout: application.lock.json
+          sparse-checkout-cone-mode: false
 
       - name: Check Existing Descriptor
         id: check-descriptor
@@ -214,7 +243,7 @@ jobs:
           set -eo pipefail
 
           if [[ ! -f "$DESCRIPTOR_FILE" ]]; then
-            echo "::error::Application descriptor not found after merge: $DESCRIPTOR_FILE"
+            echo "::error::Application descriptor not found: $DESCRIPTOR_FILE"
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "failure_reason=Application descriptor file not found: $DESCRIPTOR_FILE" >> "$GITHUB_OUTPUT"
             exit 0
@@ -227,23 +256,60 @@ jobs:
         id: get-descriptor-id
         if: steps.check-descriptor.outputs.exists == 'true'
         run: |
-          DESCRIPTOR_ID=$(jq -r '.id' application.lock.json)
+          set -eo pipefail
+          DESCRIPTOR_ID=$(jq -r '.id // empty' application.lock.json)
+          DESCRIPTOR_NAME=$(jq -r '.name // empty' application.lock.json)
+          DESCRIPTOR_VERSION=$(jq -r '.version // empty' application.lock.json)
+          if [[ "$DESCRIPTOR_NAME" != "$REPO_NAME" || "$DESCRIPTOR_ID" != "$DESCRIPTOR_NAME-$DESCRIPTOR_VERSION" ]]; then
+            echo "::error::Descriptor id '$DESCRIPTOR_ID' does not belong to $REPO_NAME"
+            exit 1
+          fi
           echo "descriptor_id=$DESCRIPTOR_ID" >> "$GITHUB_OUTPUT"
+          if [[ "$DESCRIPTOR_VERSION" == *SNAPSHOT* ]]; then
+            echo "is_snapshot=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_snapshot=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "::notice::Descriptor ID: $DESCRIPTOR_ID"
+
+      - name: Check Descriptor in FAR
+        id: far-check
+        if: steps.check-descriptor.outputs.exists == 'true'
+        env:
+          FAR_URL: ${{ vars.FAR_URL }}
+          DESCRIPTOR_ID: ${{ steps.get-descriptor-id.outputs.descriptor_id }}
+        run: |
+          set -eo pipefail
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" "$FAR_URL/applications/$DESCRIPTOR_ID")
+          case "$http_code" in
+            200)
+              echo "::notice::$DESCRIPTOR_ID is already published"
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "descriptor_url=$FAR_URL/applications/$DESCRIPTOR_ID?full=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unexpected FAR response for $DESCRIPTOR_ID (HTTP $http_code)"
+              echo "failure_reason=Unexpected FAR response (HTTP $http_code)" >> "$GITHUB_OUTPUT"
+              exit 1
+              ;;
+          esac
 
       - name: Publish Application Descriptor to FAR
         id: publish
-        if: steps.check-descriptor.outputs.exists == 'true'
+        if: steps.far-check.outputs.exists == 'false'
         uses: folio-org/kitfox-github/.github/actions/publish-app-descriptor@master
         with:
           descriptor-path: application.lock.json
           far-url: ${{ vars.FAR_URL }}
-
+          far-write-token: ${{ secrets.FAR_WRITE_TOKEN }}
 
   cleanup-branch:
     name: Cleanup Update Branch
     needs: [pre-check, publish]
-    if: always() && !cancelled() && needs.pre-check.outputs.should_process == 'true' && needs.pre-check.result == 'success'
+    if: always() && !cancelled() && needs.pre-check.outputs.mode == 'pr' && needs.pre-check.outputs.should_process == 'true' && needs.pre-check.result == 'success'
     runs-on: ubuntu-latest
     outputs:
       deleted: ${{ steps.delete-branch.outputs.deleted }}
@@ -251,12 +317,13 @@ jobs:
     steps:
       - name: Generate GitHub App Token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.EUREKA_CI_APP_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
+          permission-contents: write
 
       - name: Delete Update Branch
         id: delete-branch
@@ -294,7 +361,8 @@ jobs:
       needs.pre-check.outputs.should_process == 'true' &&
       needs.pre-check.outputs.release != 'false' &&
       needs.publish.outputs.descriptor_exists == 'true' &&
-      needs.publish.outputs.publish_status == 'success'
+      needs.publish.outputs.publish_status == 'success' &&
+      needs.publish.outputs.is_snapshot != 'true'
     uses: folio-org/kitfox-github/.github/workflows/release-application-version-flow.yml@master
     with:
       repo_owner: ${{ inputs.repo_owner }}
@@ -307,19 +375,25 @@ jobs:
   notify:
     name: Send Notifications
     needs: [pre-check, publish, cleanup-branch, release]
-    if: always() && !cancelled() && (needs.pre-check.outputs.should_process == 'true' || needs.pre-check.result == 'failure')
+    if: >-
+      always() && !cancelled() && (
+        needs.pre-check.result == 'failure' ||
+        (needs.pre-check.outputs.should_process == 'true' && (
+          needs.pre-check.outputs.mode == 'pr' ||
+          needs.publish.result == 'failure' ||
+          needs.release.outputs.release_created == 'true')))
     runs-on: ubuntu-latest
     outputs:
       team_channel: ${{ steps.get-vars.outputs.team_channel }}
     env:
       WORKFLOW_SUCCESS: ${{ (needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success' }}
-      TITLE_TEXT: "${{ inputs.repo_name }} post-merge ${{ ((needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success') && 'completed' || 'failed' }}"
+      TITLE_TEXT: "${{ inputs.repo_name }} post-update ${{ ((needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success') && 'completed' || 'failed' }}"
       TITLE_BLOCK: |
         {
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "*${{ inputs.repo_name }} post-merge ${{ ((needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success') && 'completed' || 'failed' }} <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|#${{ github.run_number }}>*"
+            "text": "*${{ inputs.repo_name }} post-update ${{ ((needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success') && 'completed' || 'failed' }} <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|#${{ github.run_number }}>*"
           }
         }
       ATTACHMENT: |
@@ -327,13 +401,13 @@ jobs:
           "color": "${{ ((needs.publish.result == 'skipped' || (needs.publish.outputs.descriptor_exists == 'true' && needs.publish.outputs.publish_status == 'success')) && needs.cleanup-branch.outputs.deleted != 'false' && needs.pre-check.result == 'success') && 'good' || 'danger' }}",
           "fields": [
             {
-              "title": "Release branch",
-              "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/tree/${{ needs.pre-check.outputs.base_branch }}|${{ needs.pre-check.outputs.base_branch }}>",
+              "title": "Branch",
+              "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/tree/${{ inputs.branch }}|${{ inputs.branch }}>",
               "short": true
             },
             {
-              "title": "PR Number",
-              "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/pull/${{ inputs.pr_number }}|#${{ inputs.pr_number }}>",
+              "title": "${{ inputs.pr_number != '' && 'PR Number' || 'Trigger' }}",
+              "value": "${{ inputs.pr_number != '' && format('<https://github.com/{0}/{1}/pull/{2}|#{2}>', inputs.repo_owner, inputs.repo_name, inputs.pr_number) || 'Direct commit' }}",
               "short": true
             },
             {
@@ -345,12 +419,12 @@ jobs:
               "title": "Commit",
               "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/commit/${{ inputs.head_sha }}|${{ inputs.head_sha }}>",
               "short": true
-            },
-            {
+            }${{ needs.pre-check.outputs.mode == 'pr' && format(',
+            {{
               "title": "Branch Cleanup",
-              "value": "${{ needs.cleanup-branch.outputs.deleted == 'true' && 'Deleted' || (needs.cleanup-branch.outputs.deleted == 'already_deleted' && 'Previously deleted' || (needs.cleanup-branch.outputs.deleted == 'skipped' && 'Skipped' || 'Failed')) }}",
+              "value": "{0}",
               "short": true
-            }${{ needs.release.outputs.release_created == 'true' && format(',
+            }}', needs.cleanup-branch.outputs.deleted == 'true' && 'Deleted' || (needs.cleanup-branch.outputs.deleted == 'already_deleted' && 'Previously deleted' || (needs.cleanup-branch.outputs.deleted == 'skipped' && 'Skipped' || 'Failed'))) || '' }}${{ needs.release.outputs.release_created == 'true' && format(',
             {{
               "title": "Release",
               "value": "<{0}|{1}>",
@@ -377,23 +451,27 @@ jobs:
     steps:
       - name: Generate GitHub App Token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.EUREKA_CI_APP_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
+          permission-actions-variables: read
 
       - name: Get Repository Variables
         id: get-vars
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          VAR_OWNER: ${{ inputs.repo_owner }}
+          VAR_REPO: ${{ inputs.repo_name }}
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
             try {
               const { data: variable } = await github.rest.actions.getRepoVariable({
-                owner: '${{ inputs.repo_owner }}',
-                repo: '${{ inputs.repo_name }}',
+                owner: process.env.VAR_OWNER,
+                repo: process.env.VAR_REPO,
                 name: 'SLACK_NOTIF_CHANNEL'
               });
               console.log(`Found SLACK_NOTIF_CHANNEL: ${variable.value}`);
@@ -406,7 +484,7 @@ jobs:
       - name: Send to Team Channel
         if: steps.get-vars.outputs.team_channel != ''
         continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           method: chat.postMessage
           token: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
@@ -426,7 +504,7 @@ jobs:
       - name: Send to General Channel
         if: vars.GENERAL_SLACK_NOTIF_CHANNEL != ''
         continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           method: chat.postMessage
           token: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
@@ -446,7 +524,7 @@ jobs:
       - name: Send Release Announcement
         if: needs.release.outputs.release_created == 'true' && vars.APP_RELEASE_SLACK_CHANNEL != ''
         continue-on-error: true
-        uses: slackapi/slack-github-action@v2.1.1
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           method: chat.postMessage
           token: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
@@ -465,29 +543,43 @@ jobs:
     steps:
       - name: Generate Workflow Summary
         env:
+          MODE: ${{ needs.pre-check.outputs.mode }}
           SHOULD_PROCESS: ${{ needs.pre-check.outputs.should_process }}
           PRECHECK_RESULT: ${{ needs.pre-check.result }}
           SKIP_REASON: ${{ needs.pre-check.outputs.skip_reason }}
           BASE_BRANCH: ${{ needs.pre-check.outputs.base_branch }}
           HEAD_BRANCH: ${{ needs.pre-check.outputs.head_branch }}
+          PUBLISH_CONFIG: ${{ needs.pre-check.outputs.publish }}
           DESCRIPTOR_EXISTS: ${{ needs.publish.outputs.descriptor_exists }}
           DESCRIPTOR_ID: ${{ needs.publish.outputs.descriptor_id }}
+          ALREADY_PUBLISHED: ${{ needs.publish.outputs.already_published }}
+          IS_SNAPSHOT: ${{ needs.publish.outputs.is_snapshot }}
           FAILURE_REASON: ${{ needs.publish.outputs.failure_reason }}
           PUBLISH_STATUS: ${{ needs.publish.outputs.publish_status }}
           DESCRIPTOR_URL: ${{ needs.publish.outputs.descriptor_url }}
+          RELEASE_CONFIG: ${{ needs.pre-check.outputs.release }}
           RELEASE_CREATED: ${{ needs.release.outputs.release_created }}
           RELEASE_URL: ${{ needs.release.outputs.release_url }}
           TAG_NAME: ${{ needs.release.outputs.tag_name }}
           APP_VERSION: ${{ needs.release.outputs.app_version }}
           RELEASE_FAILURE_REASON: ${{ needs.release.outputs.failure_reason }}
+          NOTIFY_RESULT: ${{ needs.notify.result }}
+          TEAM_CHANNEL: ${{ needs.notify.outputs.team_channel }}
+          GENERAL_CHANNEL: ${{ vars.GENERAL_SLACK_NOTIF_CHANNEL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           {
-            echo "### Descriptor Publish Summary"
+            echo "### Post-Update Summary"
             echo ""
-            echo "**Repository:** \`${{ inputs.repo_owner }}/${{ inputs.repo_name }}\`"
-            echo "**PR:** [#${{ inputs.pr_number }}](https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/pull/${{ inputs.pr_number }})"
-            echo "**Commit:** [\`${{ inputs.head_sha }}\`](https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/commit/${{ inputs.head_sha }})"
-            echo "**Merged:** ${{ inputs.merged }}"
+            echo "**Repository:** \`$REPO_OWNER/$REPO_NAME\`"
+            echo "**Branch:** \`$BRANCH\`"
+            if [[ -n "$PR_NUMBER" ]]; then
+              echo "**PR:** [#$PR_NUMBER](https://github.com/$REPO_OWNER/$REPO_NAME/pull/$PR_NUMBER) (merged: $MERGED)"
+            else
+              echo "**Trigger:** direct commit"
+            fi
+            echo "**Commit:** [\`$HEAD_SHA\`](https://github.com/$REPO_OWNER/$REPO_NAME/commit/$HEAD_SHA)"
             echo ""
 
             echo "### Pre-Check Status"
@@ -496,9 +588,11 @@ jobs:
               echo "**Pre-Check:** Failed"
               echo "- **Error:** A GitHub API error occurred during pre-check. The release was NOT performed. Please re-trigger the workflow."
             elif [[ "$SHOULD_PROCESS" == "true" ]]; then
-              echo "**Pre-Check:** Passed"
-              echo "- **Base Branch:** $BASE_BRANCH"
-              echo "- **Head Branch:** $HEAD_BRANCH"
+              echo "**Pre-Check:** Passed ($MODE mode)"
+              echo "- **Branch:** $BASE_BRANCH"
+              if [[ -n "$HEAD_BRANCH" ]]; then
+                echo "- **Head Branch:** $HEAD_BRANCH"
+              fi
             else
               echo "**Pre-Check:** Skipped"
               echo "- **Reason:** $SKIP_REASON"
@@ -508,19 +602,22 @@ jobs:
             if [[ "$SHOULD_PROCESS" == "true" && "$PRECHECK_RESULT" == "success" ]]; then
               echo "### Publication Status"
               echo ""
-              if [[ "$DESCRIPTOR_EXISTS" == "true" ]]; then
-                echo "- **Descriptor Found:** Yes"
+              if [[ "$PUBLISH_CONFIG" == "false" ]]; then
+                echo "- **Publish:** Skipped (\`publish: false\` in configuration)"
+              elif [[ "$DESCRIPTOR_EXISTS" == "true" ]]; then
                 echo "- **Descriptor ID:** \`$DESCRIPTOR_ID\`"
-                if [[ "$PUBLISH_STATUS" == "success" ]]; then
+                if [[ "$ALREADY_PUBLISHED" == "true" ]]; then
+                  echo "- **Published to FAR:** Already published"
+                elif [[ "$PUBLISH_STATUS" == "success" ]]; then
                   echo "- **Published to FAR:** Yes"
-                  if [[ -n "$DESCRIPTOR_URL" ]]; then
-                    echo "- **Descriptor URL:** [$DESCRIPTOR_URL]($DESCRIPTOR_URL)"
-                  fi
                 else
                   echo "- **Published to FAR:** No"
                   if [[ -n "$FAILURE_REASON" ]]; then
                     echo "- **Failure Reason:** $FAILURE_REASON"
                   fi
+                fi
+                if [[ -n "$DESCRIPTOR_URL" ]]; then
+                  echo "- **Descriptor URL:** [$DESCRIPTOR_URL]($DESCRIPTOR_URL)"
                 fi
               else
                 echo "- **Descriptor Found:** No"
@@ -542,6 +639,10 @@ jobs:
               elif [[ -n "$RELEASE_FAILURE_REASON" ]]; then
                 echo "- **Release Created:** No"
                 echo "- **Failure Reason:** $RELEASE_FAILURE_REASON"
+              elif [[ "$RELEASE_CONFIG" == "false" ]]; then
+                echo "- **Release:** Skipped (\`release: false\` in configuration)"
+              elif [[ "$IS_SNAPSHOT" == "true" ]]; then
+                echo "- **Release:** Skipped (SNAPSHOT version)"
               else
                 echo "- **Release:** Skipped (publish or pre-check failed)"
               fi
@@ -550,20 +651,24 @@ jobs:
 
             echo "### Notification Status"
             echo ""
-            if [[ -n "${{ needs.notify.outputs.team_channel }}" ]]; then
-              echo "**Team Channel** (\`${{ needs.notify.outputs.team_channel }}\`): Sent"
+            if [[ "$NOTIFY_RESULT" == "skipped" ]]; then
+              echo "**Notifications:** Not sent (direct-commit runs notify only on failure or a new release)"
             else
-              echo "**Team Channel:** Not configured"
-            fi
+              if [[ -n "$TEAM_CHANNEL" ]]; then
+                echo "**Team Channel** (\`$TEAM_CHANNEL\`): Sent"
+              else
+                echo "**Team Channel:** Not configured"
+              fi
 
-            if [[ -n "${{ vars.GENERAL_SLACK_NOTIF_CHANNEL }}" ]]; then
-              echo "**General Channel** (\`${{ vars.GENERAL_SLACK_NOTIF_CHANNEL }}\`): Sent"
-            else
-              echo "**General Channel:** Not configured"
+              if [[ -n "$GENERAL_CHANNEL" ]]; then
+                echo "**General Channel** (\`$GENERAL_CHANNEL\`): Sent"
+              else
+                echo "**General Channel:** Not configured"
+              fi
             fi
 
             echo ""
             echo "---"
             echo ""
-            echo "**Workflow Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
-          } >> $GITHUB_STEP_SUMMARY
+            echo "**Workflow Run:** [#$RUN_NUMBER]($RUN_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"

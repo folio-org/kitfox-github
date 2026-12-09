@@ -13,6 +13,14 @@ inputs:
   far-url:
     description: 'FAR registry URL'
     required: true
+  far-write-token:
+    description: 'Value of the FAR write header; the header is not sent when empty'
+    required: false
+    default: ''
+  far-write-header:
+    description: 'Name of the FAR write header'
+    required: false
+    default: 'x-far-write-token'
 outputs:
   publish-status:
     description: 'Success/failure status (success | failure)'
@@ -32,20 +40,43 @@ runs:
   steps:
     - name: Validate Inputs
       shell: bash
+      env:
+        DESCRIPTOR_PATH: ${{ inputs.descriptor-path }}
+        DESCRIPTOR_ARTIFACT_NAME: ${{ inputs.descriptor-artifact-name }}
+        DESCRIPTOR_FILE_NAME: ${{ inputs.descriptor-file-name }}
+        FAR_WRITE_TOKEN: ${{ inputs.far-write-token }}
+        FAR_WRITE_HEADER: ${{ inputs.far-write-header }}
       run: |
-        if [[ -z "${{ inputs.descriptor-path }}" && -z "${{ inputs.descriptor-artifact-name }}" ]]; then
+        if [[ -z "$DESCRIPTOR_PATH" && -z "$DESCRIPTOR_ARTIFACT_NAME" ]]; then
           echo "::error::Either descriptor-path or descriptor-artifact-name must be provided"
           exit 1
         fi
 
-        if [[ -n "${{ inputs.descriptor-path }}" && -n "${{ inputs.descriptor-artifact-name }}" ]]; then
+        if [[ -n "$DESCRIPTOR_PATH" && -n "$DESCRIPTOR_ARTIFACT_NAME" ]]; then
           echo "::error::Only one of descriptor-path or descriptor-artifact-name should be provided"
           exit 1
         fi
 
-        if [[ -n "${{ inputs.descriptor-artifact-name }}" && -z "${{ inputs.descriptor-file-name }}" ]]; then
+        if [[ -n "$DESCRIPTOR_ARTIFACT_NAME" && -z "$DESCRIPTOR_FILE_NAME" ]]; then
           echo "::error::descriptor-file-name is required when descriptor-artifact-name is provided"
           exit 1
+        fi
+
+        if [[ -n "$DESCRIPTOR_FILE_NAME" && ( "$DESCRIPTOR_FILE_NAME" == */* || "$DESCRIPTOR_FILE_NAME" == .* ) ]]; then
+          echo "::error::descriptor-file-name must be a file name, not a path"
+          exit 1
+        fi
+
+        if [[ -n "$FAR_WRITE_TOKEN" ]]; then
+          echo "::add-mask::$FAR_WRITE_TOKEN"
+          if [[ ! "$FAR_WRITE_HEADER" =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "::error::far-write-header must be a header name"
+            exit 1
+          fi
+          if [[ "$FAR_WRITE_TOKEN" == *$'\n'* || "$FAR_WRITE_TOKEN" == *$'\r'* ]]; then
+            echo "::error::far-write-token must not contain line breaks"
+            exit 1
+          fi
         fi
 
     - name: Generate Unique Directory
@@ -53,12 +84,12 @@ runs:
       if: inputs.descriptor-artifact-name != ''
       shell: bash
       run: |
-        unique_dir="/tmp/publish-descriptor-${RANDOM}-${RANDOM}"
+        unique_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/publish-descriptor-XXXXXX")"
         echo "unique_dir=$unique_dir" >> "$GITHUB_OUTPUT"
 
     - name: Download Descriptor Artifact
       if: inputs.descriptor-artifact-name != ''
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       with:
         name: ${{ inputs.descriptor-artifact-name }}
         path: ${{ steps.gen-dir.outputs.unique_dir }}
@@ -69,6 +100,8 @@ runs:
       env:
         DESCRIPTOR_PATH: ${{ inputs.descriptor-path || format('{0}/{1}', steps.gen-dir.outputs.unique_dir, inputs.descriptor-file-name) }}
         FAR_API_URL: "${{ inputs.far-url }}/applications"
+        FAR_WRITE_TOKEN: ${{ inputs.far-write-token }}
+        FAR_WRITE_HEADER: ${{ inputs.far-write-header }}
       run: |
         set -eo pipefail
         echo "::notice::Publishing application descriptor to FAR"
@@ -79,9 +112,17 @@ runs:
           exit 1
         fi
 
+        curl_config() {
+          if [[ -n "$FAR_WRITE_TOKEN" ]]; then
+            local value="${FAR_WRITE_TOKEN//\\/\\\\}"
+            value="${value//\"/\\\"}"
+            printf 'header = "%s: %s"\n' "$FAR_WRITE_HEADER" "$value"
+          fi
+        }
+
         resp_file="$(mktemp)"
 
-        http_code="$(curl -sS -o "$resp_file" -w "%{http_code}" -X POST \
+        http_code="$(curl_config | curl -sS -K - -o "$resp_file" -w "%{http_code}" -X POST \
           -H "Content-Type: application/json" \
           -d @"$DESCRIPTOR_PATH" \
           "$FAR_API_URL?check=false")"
@@ -100,7 +141,7 @@ runs:
             echo "(empty response body)" >&2
           fi
 
-          echo "failure_reason=$failure_msg" >> "$GITHUB_OUTPUT"
+          echo "failure_reason=${failure_msg//[$'\r\n']/ }" >> "$GITHUB_OUTPUT"
           echo "status=failure" >> "$GITHUB_OUTPUT"
           rm -f "$resp_file"
           exit 1

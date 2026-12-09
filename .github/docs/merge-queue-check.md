@@ -208,7 +208,7 @@ gh workflow run merge-queue-check.yml \
 ## Related Documentation
 
 - **[PR Check](pr-check.md)**: Validation for pull requests
-- **[Post-Merge Flow](post-merge-flow.md)**: Post-merge descriptor publishing
+- **[Post-Update Flow](post-update-flow.md)**: Descriptor publishing after an update lands
 - **[Check Commit Action](../actions/check-commit/README.md)**: Full validation action
 - **[Check Protected Files Action](../actions/check-protected-files/README.md)**: Protected file detection
 
