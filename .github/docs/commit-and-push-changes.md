@@ -45,10 +45,13 @@ This is a generic, reusable workflow that handles Git operations for committing 
 
 ### Secrets
 
-| Secret              | Description                          | Required     |
-|---------------------|--------------------------------------|--------------|
-| `EUREKA_CI_APP_ID`  | GitHub App ID (when use_github_app)  | Conditional  |
-| `EUREKA_CI_APP_KEY` | GitHub App key (when use_github_app) | Conditional  |
+| Secret / variable                  | Description                                      | Required     |
+|------------------------------------|--------------------------------------------------|--------------|
+| `vars.EUREKA_CI_APP_CLIENT_ID`     | GitHub App client ID (when `use_github_app`)     | Conditional  |
+| `secrets.EUREKA_CI_APP_KEY`        | GitHub App private key (when `use_github_app`)   | Conditional  |
+
+Set `use_github_app: true` only when the target repository differs from the calling one; both values exist only in
+kitfox-github. The App token is limited to the target repository and `contents: write`.
 
 ## 🔄 Workflow Execution Flow
 

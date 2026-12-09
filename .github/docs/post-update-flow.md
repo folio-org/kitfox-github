@@ -57,7 +57,7 @@ The FAR write header lives only in `kitfox-github`, so application repositories 
 
 | Variable                       | Description                                              | Required |
 |--------------------------------|----------------------------------------------------------|----------|
-| `EUREKA_CI_APP_ID`             | GitHub App ID                                            | Yes      |
+| `EUREKA_CI_APP_CLIENT_ID`      | GitHub App client ID                                     | Yes      |
 | `FAR_URL`                      | FOLIO Application Registry URL                           | Yes      |
 | `SLACK_NOTIF_CHANNEL`          | Team Slack notification channel (per-repo)               | No       |
 | `GENERAL_SLACK_NOTIF_CHANNEL`  | General Slack notification channel (org-level)           | No       |

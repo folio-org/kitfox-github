@@ -18,7 +18,7 @@ This document covers the per-app component contract: inputs, the bump sequence, 
 
 ## Per-App Sequence
 
-1. **Mint App token** — single-repo-scoped token via `actions/create-github-app-token@v1` using `vars.EUREKA_CI_APP_ID` + `secrets.EUREKA_CI_APP_KEY`, with `owner: folio-org` and `repositories: ${{ inputs.app_name }}`. Least-privilege per matrix shard.
+1. **Mint App token** — single-repo-scoped token via `actions/create-github-app-token@v3` using `vars.EUREKA_CI_APP_CLIENT_ID` + `secrets.EUREKA_CI_APP_KEY`, with `owner: folio-org` and `repositories: ${{ inputs.app_name }}`. Least-privilege per matrix shard.
 2. **Preflight** — confirms the release branch and `snapshot` branch exist via `gh api repos/folio-org/<app>/branches/<branch>`. Fast-fail with `release_branch_missing` or `snapshot_branch_missing`.
 3. **Collect release-branch version** — calls the shared [`collect-app-version`](../actions/collect-app-version/README.md) action with `branch: <release_branch>`. The action reads `pom.xml` via the GitHub Contents API and returns `version`, `major`, `minor`, `patch`, `is_snapshot`. RANCHER-2977 retired mvn-based reads, so no Maven Central dependency.
 4. **Validate release version is not SNAPSHOT** — if the action returns `is_snapshot == 'true'`, fail with `pom_invalid_release_version`. Release branches must hold a clean `X.Y.Z` version.
@@ -72,7 +72,7 @@ Uploaded with `actions/upload-artifact@v4` and name `result-<app_name>`. The orc
 ## Authentication
 
 - One GitHub App token is minted **per matrix shard**, scoped to a **single target repository** via `repositories: ${{ inputs.app_name }}`. A token leak in one shard's logs cannot compromise other repos.
-- Auth requires `vars.EUREKA_CI_APP_ID` and `secrets.EUREKA_CI_APP_KEY` — already available org-wide.
+- Auth requires `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` in the repository the workflow runs in.
 - For the push to succeed, the App identity must be in the snapshot branch ruleset's `bypass_actors`. This is already configured in every app's `update-config.yml`.
 
 ## Related Workflows

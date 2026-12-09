@@ -281,9 +281,10 @@ jobs:
 - **Consistent Behavior**: Same logic for all branches
 
 ### Flexible Authentication
-- **GitHub App**: Enhanced permissions for cross-repo operations
-- **Standard Token**: Fallback to repository token
-- **Automatic Selection**: Based on `use_github_app` parameter
+- **GitHub App**: used only when the target `repo` differs from the repository the workflow runs in (manual
+  `workflow_dispatch` in kitfox-github); needs `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` there
+- **Standard Token**: `GITHUB_TOKEN` of the application repository when called from it
+- **Automatic Selection**: `use_github_app` passed to the flow is `repo != github.repository`
 
 ### Comprehensive Notifications
 - **Multi-Channel Support**: Team and general Slack channels

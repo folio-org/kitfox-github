@@ -377,7 +377,7 @@ jobs:
       repo: ${{ inputs.repo }}
       branch: ${{ inputs.new_release_branch }}
       artifact_name: "${{ inputs.app_name }}-release-files"
-      use_github_app: true
+      use_github_app: ${{ inputs.repo != github.repository }}
       commit_message: |
         Prepare ${{ inputs.app_name }} for release. Initial commit.
 
@@ -404,7 +404,7 @@ jobs:
       repo: ${{ inputs.repo }}
       branch: ${{ needs.update-template.outputs.default_branch }}
       artifact_name: "${{ inputs.app_name }}-config-file"
-      use_github_app: true
+      use_github_app: ${{ inputs.repo != github.repository }}
       commit_message: |
         Add ${{ inputs.new_release_branch }} to update configuration
 

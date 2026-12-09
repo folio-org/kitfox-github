@@ -31,6 +31,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_github_app:
+        description: 'Use the Eureka CI GitHub App token; needed only when the target repository differs from the calling one. Otherwise github.token is used.'
+        required: false
+        type: boolean
+        default: false
     outputs:
       release_created:
         description: 'Whether release was created (true/false/skipped)'
@@ -49,7 +54,7 @@ on:
         value: ${{ jobs.create-release.outputs.failure_reason }}
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-app-version-${{ inputs.repo_owner }}-${{ inputs.repo_name }}
@@ -68,19 +73,22 @@ jobs:
     steps:
       - name: Generate GitHub App Token
         id: app-token
+        if: inputs.use_github_app
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
+          permission-contents: write
 
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           ref: ${{ inputs.commit_sha || inputs.base_branch }}
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          persist-credentials: false
 
       - name: Validate Descriptor
         id: validate-descriptor
@@ -126,7 +134,7 @@ jobs:
         id: check-existing
         if: steps.extract-version.outputs.version_valid == 'true'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           TAG_NAME: ${{ steps.extract-version.outputs.tag_name }}
         run: |
@@ -144,9 +152,11 @@ jobs:
       - name: Determine Commit SHA
         id: resolve-sha
         if: steps.extract-version.outputs.version_valid == 'true' && steps.check-existing.outputs.already_exists == 'false'
+        env:
+          INPUT_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
-          if [[ -n "${{ inputs.commit_sha }}" ]]; then
-            COMMIT_SHA="${{ inputs.commit_sha }}"
+          if [[ -n "$INPUT_COMMIT_SHA" ]]; then
+            COMMIT_SHA="$INPUT_COMMIT_SHA"
           else
             COMMIT_SHA=$(git rev-parse HEAD)
           fi
@@ -164,7 +174,7 @@ jobs:
         id: create-release
         if: steps.extract-version.outputs.version_valid == 'true' && steps.check-existing.outputs.already_exists == 'false'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
           TAG_NAME: ${{ steps.extract-version.outputs.tag_name }}
           COMMIT_SHA: ${{ steps.resolve-sha.outputs.commit_sha }}
@@ -252,23 +262,35 @@ jobs:
     steps:
       - name: Generate GitHub App Token
         id: app-token
+        if: inputs.use_github_app
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
+          permission-actions-variables: read
 
+      # Without the App the workflow runs in the target repository, where vars.SLACK_NOTIF_CHANNEL resolves directly.
       - name: Get Repository Variables
         id: get-vars
         uses: actions/github-script@v7
+        env:
+          USE_GITHUB_APP: ${{ inputs.use_github_app }}
+          LOCAL_TEAM_CHANNEL: ${{ vars.SLACK_NOTIF_CHANNEL }}
+          REPO_OWNER: ${{ inputs.repo_owner }}
+          REPO_NAME: ${{ inputs.repo_name }}
         with:
-          github-token: ${{ steps.app-token.outputs.token }}
+          github-token: ${{ steps.app-token.outputs.token || github.token }}
           script: |
+            if (process.env.USE_GITHUB_APP !== 'true') {
+              core.setOutput('team_channel', process.env.LOCAL_TEAM_CHANNEL || '');
+              return;
+            }
             try {
               const { data: variable } = await github.rest.actions.getRepoVariable({
-                owner: '${{ inputs.repo_owner }}',
-                repo: '${{ inputs.repo_name }}',
+                owner: process.env.REPO_OWNER,
+                repo: process.env.REPO_NAME,
                 name: 'SLACK_NOTIF_CHANNEL'
               });
               console.log(`Found SLACK_NOTIF_CHANNEL: ${variable.value}`);
