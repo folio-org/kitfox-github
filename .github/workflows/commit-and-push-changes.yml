@@ -101,10 +101,11 @@ jobs:
         if: inputs.use_github_app == true
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ steps.extract-repo-parts.outputs.owner }}
           repositories: ${{ steps.extract-repo-parts.outputs.repo_name }}
+          permission-contents: write
 
       - name: Checkout Repository
         uses: actions/checkout@v4
