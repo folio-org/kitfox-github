@@ -64,8 +64,8 @@ Standardized workflow templates for common FOLIO operations:
 
 The repository implements a **distributed orchestration architecture** where:
 
-**Central Orchestrator** (platform-lsp):
-- Provides team authorization and access control
+**Central Orchestrator** (platform workflows in kitfox-github, `platform-*.yml`, for `platform-lsp`):
+- Runs only for the Kitfox team and organization admins, who are the only ones allowed to run workflows in kitfox-github
 - Coordinates operations across multiple repositories  
 - Aggregates results and provides comprehensive reporting
 - Manages platform-level state and notifications
@@ -575,7 +575,7 @@ validate-input:
 
 This infrastructure serves the entire FOLIO ecosystem:
 
-- **🏗️ Platform Repository**: `platform-lsp` - Central orchestration point
+- **🏗️ Platform Repository**: `platform-lsp` - Platform descriptor; its CI runs from the `platform-*.yml` workflows here (see [Platform CI](.github/docs/platform/README.md))
 - **📦 Application Repositories**: `app-*` (31+ repositories) - Domain-specific module collections
 - **🔧 Module Repositories**: `mod-*`, `ui-*` (100+ repositories) - Individual FOLIO modules
 - **🌐 Edge Repositories**: `edge-*` - API gateway and integration modules
