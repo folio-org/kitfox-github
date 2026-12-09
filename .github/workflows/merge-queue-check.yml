@@ -51,7 +51,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
@@ -131,7 +131,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}
@@ -184,7 +184,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.EUREKA_CI_APP_ID }}
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
           owner: ${{ inputs.repo_owner }}
           repositories: ${{ inputs.repo_name }}

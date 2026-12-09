@@ -40,7 +40,7 @@ The workflow integrates with GitHub Check Runs to provide merge queue status fee
 
 | Variable                       | Description                          | Required |
 |--------------------------------|--------------------------------------|----------|
-| `EUREKA_CI_APP_ID`             | GitHub App ID                        | Yes      |
+| `EUREKA_CI_APP_CLIENT_ID`      | GitHub App client ID                 | Yes      |
 | `FAR_URL`                      | FOLIO Application Registry URL       | Yes      |
 | `SLACK_NOTIF_CHANNEL`          | Team Slack notification channel      | No       |
 | `GENERAL_SLACK_NOTIF_CHANNEL`  | General Slack notification channel   | No       |
