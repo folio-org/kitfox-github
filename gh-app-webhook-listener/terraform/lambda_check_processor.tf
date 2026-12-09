@@ -6,7 +6,6 @@ locals {
   pip_platform   = local.lambda_arch == "arm64" ? "manylinux_2_17_aarch64" : "manylinux_2_17_x86_64"
   py_ver         = "312"
   py_abi         = "cp312"
-  python_bin     = "python"
 }
 
 # Clean and prepare check processor build directory
@@ -82,9 +81,10 @@ resource "null_resource" "check_processor_deps" {
       WHEEL_DIR="${local.build_root}/check_processor_wheels"
       BUILD_DIR="${local.build_root}/check_processor_build"
       REQ_FILE="${local.src_dir}/check_processor/requirements.txt"
+      PY="$(command -v python || command -v python3)"
 
       if [ -f "$REQ_FILE" ]; then
-        ${local.python_bin} -m pip download --only-binary=:all: \
+        "$PY" -m pip download --only-binary=:all: \
           --platform ${local.pip_platform} \
           --python-version ${local.py_ver} \
           --implementation cp \
@@ -92,7 +92,7 @@ resource "null_resource" "check_processor_deps" {
           -d "$WHEEL_DIR" -r "$REQ_FILE"
       fi
 
-      ${local.python_bin} - "$WHEEL_DIR" "$BUILD_DIR" <<'PY'
+      "$PY" - "$WHEEL_DIR" "$BUILD_DIR" <<'PY'
 import sys, os, glob, zipfile
 wheel_dir, build_dir = sys.argv[1], sys.argv[2]
 os.makedirs(build_dir, exist_ok=True)
