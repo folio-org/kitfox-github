@@ -2,7 +2,7 @@
 
 **Workflow**: `kitfox-github/.github/workflows/dependency-refresh-flow.yml`
 **Type**: `workflow_call` reusable workflow (per-app worker)
-**Called by**: `platform-lsp/.github/workflows/post-release-bump-orchestrator.yml` — the `dependency-refresh` matrix job that runs after `bump`.
+**Called by**: `platform-post-release-bump.yml` in this repository — the `dependency-refresh` matrix job that runs after `bump`.
 
 Component contract for the per-app template constraint refresh introduced in RANCHER-2983. Bumps `application.template.json` dependency constraints that no longer semver-match the dependee's current snapshot major. Closes the manual gap RANCHER-2982 documented.
 
