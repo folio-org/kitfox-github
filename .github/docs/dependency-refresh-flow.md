@@ -81,7 +81,7 @@ The new constraint uses **narrow-minor form**: `^<dep-current-major>.<dep-curren
 ## Authentication
 
 - One GitHub App token is minted **per matrix shard**, scoped to a single target repository via `repositories: ${{ inputs.app_name }}`. Token leak in one shard's logs cannot compromise other repos.
-- Auth requires `vars.EUREKA_CI_APP_ID` and `secrets.EUREKA_CI_APP_KEY`.
+- Auth requires `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` in the repository the workflow runs in.
 - For the push to succeed, the App identity must be in the target branch ruleset's `bypass_actors` (already configured by every app's `update-config.yml`).
 
 ## Out-of-Scope Behavior
