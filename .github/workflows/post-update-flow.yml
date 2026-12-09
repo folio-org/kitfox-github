@@ -357,6 +357,8 @@ jobs:
   release:
     name: Create Release
     needs: [pre-check, publish]
+    permissions:
+      contents: write
     if: >-
       needs.pre-check.outputs.should_process == 'true' &&
       needs.pre-check.outputs.release != 'false' &&
