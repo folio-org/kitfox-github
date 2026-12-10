@@ -223,13 +223,13 @@ own job timeout and rejects a configuration where that sum is not below the queu
 
 ```yaml
 branches:
-  - snapshot:
+  - <branch>:
       enabled: true
       need_pr: true
       deployment:
         enabled: true
-        jenkins_job: "folioScheduledProvisioning/createDailySnapshotEureka"
-        ref_parameter: "PLATFORM_BRANCH"
+        jenkins_job: "<folder>/<job>"
+        ref_parameter: "<PARAMETER_NAME>"           # receives the merge group branch
         timeout_minutes: 280                    # job timeout 290, queue timeout 300
       ruleset:
         enabled: true

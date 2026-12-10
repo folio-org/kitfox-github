@@ -1,348 +1,72 @@
-# Snapshot Flow - Continuous Integration
+# Platform Snapshot Flow
 
-**Automated continuous integration for ongoing FOLIO development**
+The `snapshot` branch of platform-lsp tracks the newest pre-release builds of every application and Eureka component.
+It runs through the same chain as the release branches: platform-lsp `release-scan.yml` on a schedule, then
+[Release Update](platform-release-update.md) and [Release Update Flow](platform-release-update-flow.md). What makes it
+different is only its entry in platform-lsp `.github/update-config.yml`. Real values:
+[platform-lsp update-config.yml](https://github.com/folio-org/platform-lsp/blob/master/.github/update-config.yml);
+schema: [Update Configuration Schema](../update-config.md).
 
-The Snapshot Flow is the backbone of daily development integration in the FOLIO Eureka ecosystem. It ensures that every code commit across modules, applications, and the platform triggers automated builds and keeps snapshot artifacts continuously available for testing.
+## Template and versions
 
-## 🎯 Purpose and Scope
+- Every template entry reads `{"name": "<app>", "version": "latest", "preRelease": "only"}`. `latest` means no
+  version window: the newest build in the entry's channel wins, and resolution fails rather than keeping an old
+  value. `latest` never reaches `platform-descriptor.json`.
+- The channel is `preRelease` on each template entry. The branch key `pre_release` is only validated.
+- A range still works for an entry that must be held back, but on this branch it has to anchor on a `-SNAPSHOT`
+  stem: SemVer sorts `X.Y.Z-SNAPSHOT.N` below `X.Y.Z`.
+- With `descriptor_build_offset` set, the platform version is `<stem>.<offset + run number>`.
+- Applications on their own snapshot branches are updated by [Application Update](platform-application-update.md)
+  and moved past a release by [Post-Release Bump](platform-post-release-bump.md).
 
-The Snapshot Flow handles continuous integration of ongoing development (snapshot builds), ensuring that:
+## Two cadences
 
-- **Every commit** triggers automated build and test cycles
-- **Snapshot artifacts** are continuously available for testing environments
-- **Dependencies** are automatically updated across the ecosystem
-- **Integration issues** are detected early in the development cycle
+| Setting                    | Direct commit                                   | Deployment-gated                                  |
+|----------------------------|-------------------------------------------------|---------------------------------------------------|
+| `need_pr`                  | `false`                                         | `true`                                            |
+| `ruleset.enabled`          | `false`                                         | `true`, with `ruleset.merge_queue.enabled: true`  |
+| `deployment.enabled`       | `false`                                         | `true`                                            |
+| Where updates land         | `snapshot`, every run with changes              | update branch, behind one PR                      |
+| Gate before `snapshot`     | Inline FAR validation; a failure skips the run's commit | PR check, then merge group check and deployment |
 
-## 🏗️ Architecture Overview
+## Deployment-gated cadence
 
-```
-┌──────────────────────────────────────────────────────────┐
-│                  SNAPSHOT FLOW ARCHITECTURE              │
-├──────────────────────────────────────────────────────────┤
-│                                                          │
-│  📦 MODULE LEVEL           🎯 APPLICATION LEVEL         │
-│  ├─ Java Modules          ├─ Orchestrated Updates        │
-│  │  ├─ Build & Test       │  ├─ Manual Dispatch          │
-│  │  ├─ Docker Image       │  ├─ Matrix Processing        │
-│  │  ├─ Module Descriptor  │  │  ├─ 31+ Apps Parallel     │
-│  │  └─ Artifact Publishing│  │  ├─ Fail-Safe Execution   │
-│  │                        │  │  └─ Result Aggregation    │
-│  └─ UI/Stripes Modules    │  ├─ Individual App Updates   │
-│     ├─ Node.js Build      │  │  ├─ Module Version Sync   │
-│     ├─ Test Execution     │  │  ├─ Validation & Testing  │
-│     ├─ NPM Publishing     │  │  └─ Snapshot Branch Update│
-│     └─ Registry Update    │  └─ Comprehensive Reporting  │
-│                           │                              │
-│  🏗️ PLATFORM LEVEL                                       │
-│  ├─ Application Discovery (platform-descriptor.json)     │
-│  ├─ Distributed Workflow Orchestration                   │
-│  ├─ Hourly Release Scan (platform-lsp caller)            │
-│  ├─ Success/Failure Monitoring                           │
-│  └─ Slack Notification System                            │
-│                                                          │
-└──────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  scan[Scheduled update runs] --> pr[Update PR]
+  pr -->|added to merge queue| mg[Merge group ref]
+  mg --> mqc[Merge Queue Check: validate, compile, deploy]
+  mqc -->|green| merged[Merged into snapshot]
+  mqc -->|red or timeout| pr
 ```
 
-## 🔄 Snapshot Flow Components
-
-### 1. Module Flows
-
-#### Java-Based Modules
-*Based on [CI flow [snapshot] - Java modules](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887193724/CI+flow+snapshot)*
-
-**Trigger**: Code push to module repository (mod-*, edge-*)
-
-**Process Flow**:
-1. **GitHub Trigger**: Commit pushed to main/master branch
-2. **Jenkins/GitHub Actions Execution**:
-   - **Build & Test**: Maven-based compilation and testing
-   - **Docker Image Build**: Containerization of the module
-   - **Module Descriptor Generation**: API and interface definitions
-3. **Artifact Publishing**:
-   - **Maven Repository**: Snapshot JAR artifacts
-   - **Docker Hub**: Container images with snapshot tags
-   - **FOLIO Registry**: Module descriptor registration
-
-**Version Pattern**: `x.y.z-SNAPSHOT.buildId`
-- `x.y.z`: Semantic version base
-- `buildId`: Incremental build identifier
-
-#### UI/Stripes Modules
-*Based on [CI flow [snapshot] - UI modules](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887193724/CI+flow+snapshot)*
-
-**Trigger**: Code push to UI module repository (ui-*)
-
-**Process Flow**:
-1. **GitHub Trigger**: Commit pushed to main/master branch
-2. **GitHub Actions Execution**:
-   - **Build & Test**: Node.js/Yarn compilation and testing
-   - **Module Descriptor Generation**: UI module capabilities and dependencies
-3. **Artifact Publishing**:
-   - **NPM Repository (npm-folio)**: Snapshot NPM packages
-   - **FOLIO Registry**: Module descriptor registration
-
-### 2. Application Flows
-
-#### Application Snapshot Updates - Platform Orchestrator
-*Implemented via `platform-application-update.yml` in kitfox-github*
-
-**Trigger**: Manual `workflow_dispatch` in kitfox-github, with the platform branch as input
-
-**Authorization**: Only the Kitfox team and organization admins can run workflows in kitfox-github. There is no separate approval step.
-
-**Process Flow**:
-1. **Application Discovery**:
-   - Validate the `platform_branch` input
-   - Check out `folio-org/platform-lsp` at that branch and extract the application list from `platform-descriptor.json`
-   - Identify all app-* repositories (required + optional applications)
-   - Merge with configuration from each application's `update-config.yml`
-2. **Configuration-Based Updates**:
-   - **Configuration Reading**: Each application's `update-config.yml` defines update behavior
-   - **Matrix Building**: Combine all enabled branches from all applications into unified matrix
-   - **Parallel Processing**: Process all application branches concurrently (max 10 parallel)
-   - **Individual Workflows**: Each application branch calls `application-update-flow.yml`; the Eureka CI App key and registry secrets are passed explicitly
-   - **Fail-Safe Processing**: Continue processing other apps even if some fail
-3. **Result Collection**:
-   - Download and analyze results from all application workflows
-   - Categorize outcomes: success, failure, updated applications
-   - Generate reports with specific reasons
-4. **Slack Notifications**:
-   - **Success**: Report updated application count and total processed
-   - **Failure**: Detailed failure reasons and affected applications
-   - **Channel**: `vars.GENERAL_SLACK_NOTIF_CHANNEL`
-
-**Affected Repositories**: All app-* repositories listed in the platform descriptor, processed in parallel
-
-**Key Features**:
-- **Configuration-Driven**: Each application controls its update behavior via `update-config.yml`
-- **Unified Architecture**: Same workflow handles snapshot and release branches
-- **Distributed Processing**: Matrix strategy for concurrent updates
-- **Monitoring**: Success/failure tracking and reporting
-
-See [Application Update](./platform-application-update.md).
-
-### 3. Platform Flow
-
-#### Platform Snapshot Synchronization
-*Based on [CI flow [snapshot] - Platform](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887193724/CI+flow+snapshot)*
-
-**Trigger**: platform-lsp `release-scan.yml` (hourly cron), via the `snapshot` entry in platform-lsp `.github/update-config.yml`
-
-The snapshot branch runs through the **same** chain as the release branches: the platform-lsp `release-scan.yml` branch matrix → kitfox-github `platform-release-update.yml` → `platform-release-update-flow.yml`. The chain runs in platform-lsp context with its `github.token`. The former bash implementation is removed.
-
-**Configuration**:
-
-```yaml
-  - snapshot:
-      enabled: true
-      need_pr: true                               # updates accumulate on version-update/snapshot behind one PR
-      pre_release: "only"                         # declared, unused — see below
-      descriptor_build_offset: "100200000000000"  # + run number = platform build number
-      yarn_lock_update: "always"                  # every scan: delete yarn.lock, yarn install, commit the lock if it changed
-      deployment:
-        enabled: true                             # every merge group is deployed before it merges
-        jenkins_job: "folioScheduledProvisioning/createDailySnapshotEureka"
-        ref_parameter: "PLATFORM_BRANCH"
-        poll_interval_seconds: 60
-        timeout_minutes: 280
-      ruleset:
-        enabled: true                             # snapshot-eureka-ci: one required check, merge queue
-        merge_queue:
-          enabled: true
-          check_response_timeout_minutes: 300
-          max_entries_to_build: 1
-          max_entries_to_merge: 1
-```
-
-`need_pr` and `ruleset.enabled` are coupled and only ever change together. `need_pr: true` without the ruleset
-opens an update PR that nothing merges, so the snapshot feed freezes. The ruleset without `need_pr: true` blocks
-the hourly direct commit: the scan pushes with `github.token` as `github-actions[bot]`, which is not a bypass actor
-of the ruleset. RANCHER-3118 switched both on in one commit. The queue
-parameters are sized for the deployment gate: one entry at a time, and a 300-minute check timeout against a
-deployment that runs about two hours.
-
-To fall back to direct commits, set both back to `false` in one commit: the hourly scan then commits straight to
-`snapshot` again, and `branch-ruleset-automation` disables `snapshot-eureka-ci`. Close the open update PR and
-delete `version-update/snapshot` as well: the direct-commit cadence ignores them, and a stale PR merged later
-would land over newer direct commits.
-
-#### Nightly deployment gate
-
-The hourly scan accumulates updates on `version-update/snapshot` behind one PR, and the night turns that PR into
-a deployment:
-
-1. Jenkins `promoteDailySnapshotEureka` (weekdays at 04:00) adds the open update PR to the merge queue. With no
-   open PR it deploys `snapshot` as it stands, so the environments still rotate on quiet nights.
-2. GitHub builds the immutable `gh-readonly-queue/snapshot/pr-<n>-<base sha>` ref. The webhook listener dispatches
-   kitfox-github `platform-merge-queue-check.yml`, which validates the platform, compiles Stripes and then, because
-   of the `deployment` block, runs `createDailySnapshotEureka` with `PLATFORM_BRANCH` set to that ref.
-3. A green deployment merges the PR. A red or timed-out one ejects it: `snapshot` stays at the last deployed
-   state and the PR keeps accumulating for the next night.
-
-While the PR is queued GitHub locks `version-update/snapshot`, and the hourly runs in that window complete as
-skipped with a warning instead of pushing. See
-[platform-release-update-flow.md](./platform-release-update-flow.md#️-a-branch-whose-update-pr-is-in-the-merge-queue).
-
-The branch inherits the global `required_checks` — a single context, `eureka-ci/release-platform-validation`,
-published by `platform-release-pr-check.yml` on a pull request and by `platform-merge-queue-check.yml` on a merge group.
-
-The pre-release channel is **not** a branch setting: it is `preRelease` on each template entry, exactly as `folio-application-generator` reads it from an application template. The branch-level `pre_release` key stays declared and unused, matching kitfox-github's `application-update-flow.yml`.
-
-**Process Flow**:
-1. **Version Detection**:
-   - Applications: FAR with the entry's `preRelease` (`only` throughout the snapshot template); the newest build wins
-   - Eureka components: Docker Hub `folioci` tags — the namespace `preRelease: only` implies — newest by semver
-   - Every entry declares `latest`, so there is no version window; see below
-2. **Platform Descriptor Update**: versions applied, and `version` set to `<stem>.<offset + run_number>`
-3. **Stripes**: `package.json` is left alone — it carries deliberate `>=` floors — while `yarn install` refreshes `yarn.lock`
-4. **Delivery**: committed to `version-update/snapshot` and carried by the open update PR, created on the first run
-   with changes. A run that finds the PR in the merge queue is skipped
-5. **Validation**: `platform-release-pr-check.yml` validates the PR on every push; `platform-merge-queue-check.yml`
-   validates and deploys the merge group at night
-6. **Merge**: GitHub merges the PR when the deployment succeeds; `platform-post-merge-flow.yml` deletes the update
-   branch, and the next run with changes opens a new PR
-7. **Notification**: Slack, with the descriptor diff and a PR link
-
-The snapshot branch carries a `platform-descriptor.template.json` like every other branch the flow processes — a missing template is an error, not a fallback. Every entry looks like this:
-
-```json
-{ "name": "app-acquisitions", "version": "latest", "preRelease": "only" }
-```
-
-`latest` means no window: the newest version in the declared channel wins. It is the same keyword the `app-*` templates already use for module versions.
-
-A range would have been a narrowing. `^2.1.0-SNAPSHOT` binds the entry to major 2; at release preparation nearly every application bumps its major at once, and the whole cadence would stall until someone regenerated the template. With `latest` the template is stable and needs no maintenance.
-
-Replayed against live FAR and Docker Hub, the `latest` template resolves all 47 entries to exactly the versions the snapshot descriptor already holds.
-
-Resolution is **newest in channel, or fail** — the descriptor is never read and never partially preserved, and `assert_resolved` refuses to emit an entry whose version is not concrete semver, so `latest` can never reach `platform-descriptor.json`.
-
-Ranges (`^`, `~`, exact pins) still work here if a specific entry ever needs to be held back; on a pre-release branch such a range must anchor on a `-SNAPSHOT` stem, because SemVer rule 11.3 sorts every `2.1.0-SNAPSHOT.N` below `2.1.0`.
-
-## 📊 Versioning Strategy
-
-### Build ID Management
-
-The snapshot flow uses incremental Build IDs to track continuous updates:
-
-```
-Component Evolution:
-mod-example: 1.2.0-SNAPSHOT.150 → 1.2.0-SNAPSHOT.151
-app-example: 1.0.0-SNAPSHOT.75  → 1.0.0-SNAPSHOT.76
-platform:   R2-2025-SNAPSHOT.4803 → R2-2025-SNAPSHOT.4804
-```
-
-### Version Propagation Flow
-
-```
-Module Update → Application Update → Platform Update
-     ↓                ↓                   ↓
-Build ID++       Build ID++         Build ID++
-     ↓                ↓                   ↓
-Registry        App Descriptor     Platform Descriptor
-  Update           Update              Update
-```
-
-## 🔍 Scan Mechanisms
-
-### Automated Scanning Process
-
-**Module Scanning**: Applications continuously monitor module registries for new versions
-**Application Scanning**: Platform monitors application registries for new versions
-**Frequency**: Continuous/scheduled scanning based on configured intervals
-
-### Scan Flow Implementation
-
-1. **Registry Query**: Check FOLIO registry for new artifact versions
-2. **Version Comparison**: Compare current vs. available versions
-3. **Update Decision**: Determine if updates are needed
-4. **Pull Request Creation**: Automated PR creation for version updates
-5. **Validation Pipeline**: Automated testing and validation
-6. **Auto-Merge**: Successful validations can trigger automatic merges
-
-## 🧪 Testing and Validation
-
-### Module-Level Testing
-- **Unit Tests**: Comprehensive module functionality testing
-- **Integration Tests**: Module interface and dependency testing
-- **Container Testing**: Docker image validation and security scanning
-
-### Application-Level Testing
-- **Descriptor Validation**: Application composition verification
-- **Module Compatibility**: Inter-module dependency resolution
-- **Performance Testing**: Application-level performance benchmarks
-
-### Platform-Level Testing
-- **Complete Platform Build**: Full platform composition validation
-- **Environment Deployment**: Snapshot environment refresh testing
-- **End-to-End Testing**: Complete workflow validation
-
-## 🚨 Failure Handling
-
-### Module Build Failures
-- **Immediate Notification**: Development team alerted
-- **Build Status Reporting**: GitHub status checks updated
-- **Artifact Rollback**: Previous stable version maintained
-
-### Application Update Failures
-- **Validation Gate**: failed updates are dropped before the commit, so they never reach the snapshot branch. This is workflow logic, not GitHub branch protection — the branch carries no ruleset while `ruleset.enabled` is `false`
-- **Detailed Error Reporting**: Specific module conflicts identified
-- **Team Notifications**: Application maintainers notified of issues
-
-### Platform Integration Failures
-- **Platform State Protection**: Invalid states prevented from deployment
-- **Comprehensive Logging**: Detailed failure analysis provided
-- **Escalation Process**: Critical failures escalated to platform team
-
-## 📈 Monitoring and Metrics
-
-### Key Performance Indicators
-- **Build Success Rate**: Percentage of successful module builds
-- **Integration Velocity**: Time from commit to snapshot availability
-- **Test Coverage**: Automated test execution metrics
-- **Deployment Frequency**: Snapshot environment update frequency
-
-### Monitoring Tools
-- **GitHub Actions**: Build and test execution monitoring
-- **Jenkins**: Legacy module build monitoring
-- **FOLIO Registry**: Artifact availability tracking
-- **Slack Notifications**: Real-time team notifications
-
-## 🔧 Implementation Status
-
-### Current Implementation
-- ✅ **Module CI**: Both Java and UI module flows operational
-- ✅ **Application Orchestration**: kitfox-github coordinates updates across all applications listed in the platform descriptor
-- ✅ **Distributed Processing**: Parallel matrix strategy across the application repositories
-- ✅ **Authorization**: Manual workflows run in kitfox-github, where only the Kitfox team and organization admins can run them
-- ✅ **Comprehensive Monitoring**: Success/failure tracking with detailed reporting
-- ✅ **Notification System**: Slack integration with rich status reporting
-
-### Platform-LSP Snapshot Integration
-- ✅ **Unified Architecture**: `platform-application-update.yml` handles all application updates
-- ✅ **Configuration-Driven**: Each application defines update behavior via `update-config.yml`
-- ✅ **Matrix Processing**: Concurrent processing with fail-safe mechanisms
-- ✅ **Result Aggregation**: Comprehensive success/failure analysis and reporting
-- ✅ **Team Notifications**: Rich Slack notifications with detailed status information
-
-## 🔗 Related Documentation
-
-### Platform Documentation
-- [Platform Architecture](https://github.com/folio-org/platform-lsp/blob/master/README.md)
-- [Platform CI Documentation Index](./README.md)
-- [kitfox-github CI Overview](../../CI.md)
-
-### Workflow Implementation
-- [Application Update](./platform-application-update.md) - Configuration-driven application update orchestrator
-- [Release Scan](./platform-release-scan.md) - Hourly scan that also updates the snapshot branch
-- [`application-update-flow.yml`](../application-update-flow.md) - Individual application update flow
-
-### External References
-- [Eureka CI Flow [Snapshot]](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887193724/CI+flow+snapshot)
-- [FOLIO Application Registry (FAR)](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/1115029566/Application+registry+hosting+approach)
-
----
-
-**Status**: Production Active
-**Maintained by**: Kitfox Team DevOps
-**Last Updated**: December 2026
+1. Update runs accumulate commits on the update branch behind one PR; [Release PR Check](platform-release-pr-check.md)
+   validates every push.
+2. Something outside the scan (a scheduled job in Jenkins or a person) adds the PR to the merge queue.
+3. GitHub builds `gh-readonly-queue/<base>/pr-<n>-<sha>`. The webhook listener runs
+   [Merge Queue Check](platform-merge-queue-check.md), which validates the platform, compiles Stripes, then runs the
+   Jenkins job `<folder>/<job>` with `<ref_parameter>=<merge group ref>` and polls it until `timeout_minutes`.
+4. Green merges the PR and [Post-Merge Flow](platform-post-merge-flow.md) deletes the update branch; the next run with
+   changes opens a new PR. Red or timed out ejects the PR: `snapshot` stays at the last deployed state and the PR
+   keeps accumulating.
+
+The deployment is skipped (the check still runs) when the merge group touches no platform file:
+`platform-descriptor.json`, `package.json`, `yarn.lock` or `stripes.*.js`.
+
+## Couplings that are easy to miss
+
+- `need_pr` and `ruleset.enabled` change in one commit. `need_pr: true` without the ruleset opens a PR that nothing
+  merges; the ruleset without `need_pr: true` blocks the direct commit, which pushes with platform-lsp `github.token`.
+- `deployment.timeout_minutes` plus 10 minutes must stay below `ruleset.merge_queue.check_response_timeout_minutes`,
+  otherwise Merge Queue Check rejects the merge group as misconfigured. Size the queue so one entry deploys at a time.
+- Deployment needs `vars.JENKINS_URL`, `secrets.JENKINS_USER` and `secrets.JENKINS_API_TOKEN` in kitfox-github, plus
+  `deployment.jenkins_job` and `deployment.ref_parameter`; missing values reject the merge group.
+- While the PR is queued GitHub locks the update branch, and update runs in that window are skipped with a warning.
+- Falling back to direct commits: set `need_pr` and `ruleset.enabled` to `false` in one commit, then close the open
+  update PR and delete the update branch. A stale PR merged later would land over newer direct commits.
+
+## Related
+
+- [Release Flow](release-flow.md)
+- [Platform CI index](README.md)
+- [Branch Ruleset Automation](../branch-ruleset-automation.md)

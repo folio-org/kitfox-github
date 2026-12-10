@@ -14,8 +14,8 @@ platform-lsp merge-queue check to run the deployment gate configured in a branch
     jenkins_url: ${{ vars.JENKINS_URL }}
     jenkins_user: ${{ secrets.JENKINS_USER }}
     jenkins_token: ${{ secrets.JENKINS_API_TOKEN }}
-    job: folioScheduledProvisioning/createDailySnapshotEureka
-    parameters: '{"PLATFORM_BRANCH": "gh-readonly-queue/snapshot/pr-42-0123abcd"}'
+    job: <folder>/<job>
+    parameters: '{"<PARAMETER_NAME>": "<value>"}'
     timeout_minutes: 280
 ```
 
@@ -67,4 +67,5 @@ fail the check on its own.
 
 Basic authentication with a Jenkins API token, which needs no CSRF crumb. The credential is passed to `curl`
 through a config file descriptor, never on the command line, so it does not appear in the process list or the
-log. Grant the Jenkins user only the permissions to build and read the configured job.
+log. Grant the Jenkins user only Overall/Read globally and Job/Read, Job/Build, Job/Cancel on the configured job and
+its folder. Job/Cancel is used to stop the build or cancel the queue item on timeout.

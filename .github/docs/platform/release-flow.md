@@ -1,285 +1,70 @@
-# Release Flow - Final Artifact Creation
+# Platform Release Flow
 
-**Production of final release artifacts from prepared release branches**
+How a platform release branch (`<release-branch>`, pattern `R<N>-<YYYY>`) in platform-lsp is cut, kept up to date,
+checked and merged. Each stage is one workflow; the branch entry in platform-lsp `.github/update-config.yml` decides
+which path the stages take. Real values: [platform-lsp update-config.yml](https://github.com/folio-org/platform-lsp/blob/master/.github/update-config.yml);
+schema: [Update Configuration Schema](../update-config.md).
 
-The Release Flow represents the final stage of the FOLIO Eureka CI/CD pipeline, transforming prepared release branches into production-ready artifacts. This process ensures that validated release code is compiled, tested, and published as official FOLIO release components.
+## Stages
 
-## 🎯 Purpose and Scope
+1. **Prepare.** [Release Preparation](platform-release-preparation.md) (manual) cuts the `app-*` release branches,
+   creates `<release-branch>` in platform-lsp with only `platform-descriptor.template.json`, and adds the branch entry
+   to the update config on the default branch. That config commit makes the webhook listener run
+   [Branch Ruleset Automation](../branch-ruleset-automation.md), which creates or removes the branch ruleset.
+2. **Fill placeholders.** The new template holds `^VERSION_<x>` placeholders for `eureka-components`. Until a person
+   replaces them with real constraints, every update run skips the branch with a warning and stays green.
+3. **Update applications.** [Application Update](platform-application-update.md) (manual) updates the `app-*`
+   branches through the application update flow; new application versions reach FAR through the
+   [post-update flow](../post-update-flow.md).
+4. **Update the platform.** platform-lsp `release-scan.yml` runs on a schedule, reads the config, and calls
+   [Release Update](platform-release-update.md) for each enabled branch, which runs
+   [Release Update Flow](platform-release-update-flow.md): resolve the template against FAR and Docker Hub, refresh
+   UI dependencies and `yarn.lock`, bump the platform version, then deliver the result (see below).
+5. **Check.** [Release PR Check](platform-release-pr-check.md) validates the update PR against FAR and compiles
+   Stripes, publishing the required check `eureka-ci/release-platform-validation`.
+6. **Merge.** With a merge queue, [Merge Queue Check](platform-merge-queue-check.md) publishes the same check on the
+   merge group, optionally after a deployment. [Post-Merge Flow](platform-post-merge-flow.md) then deletes the
+   merged update branch.
+7. **Release.** Creating a GitHub release runs `release-package.yml` in platform-lsp, which builds the artifacts.
+   [Post-Release Bump](platform-post-release-bump.md) (manual) moves the applications' snapshot versions past the
+   release.
 
-The Release Flow produces final consumable artifacts for FOLIO releases by:
+## Delivery: direct commit or update PR
 
-- **Building final artifacts** from prepared release branches and tags
-- **Publishing official releases** to production artifact repositories
-- **Creating stable versions** with proper semantic versioning
-- **Ensuring artifact integrity** through comprehensive validation
-- **Enabling deployment** of official FOLIO releases
+| `need_pr` | Where the update lands                                     | Validation before it lands                 |
+|-----------|------------------------------------------------------------|--------------------------------------------|
+| `false`   | Committed straight to `<release-branch>`                   | Inline FAR validation in the update flow   |
+|           |                                                            | (unless `skip_interface_validation`)       |
+| `true`    | Committed to `<update-prefix>/<release-branch>`, one PR    | Release PR Check, then Merge Queue Check   |
 
-## 🏗️ Architecture Overview
+With `need_pr: true` there is a single long-lived PR per branch: later runs add commits and rewrite its title and
+body. The update branch name comes from `update_config.update_branch_format`.
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                 RELEASE FLOW ARCHITECTURE               │
-├─────────────────────────────────────────────────────────┤
-│                                                         │
-│  📦 MODULE RELEASES        🎯 APPLICATION RELEASES      │
-│  ├─ Tag-Triggered Builds   ├─ Descriptor Publishing     │
-│  │  ├─ Release Validation  │  ├─ Registry Updates       │
-│  │  ├─ Artifact Creation   │  ├─ Version Tagging        │
-│  │  ├─ Registry Publishing │  └─ Notification System    │
-│  │  └─ Version Tagging     │                            │
-│  │                         │                            │
-│  └─ Production Deployment  │                            │
-│     ├─ Docker Hub          │                            │
-│     ├─ Maven Central       │                            │
-│     ├─ NPM Registry        │                            │
-│     └─ FOLIO Registry      │                            │
-│                            │                            │
-│  🏗️ PLATFORM RELEASES                                   │
-│  ├─ Complete Bundle Generation                          │
-│  ├─ Artifact Archive Creation                           │
-│  ├─ Registry Publishing                                 │
-│  └─ Release Tag Management                              │
-│                                                         │
-└─────────────────────────────────────────────────────────┘
-```
+## Branch keys that shape the flow
 
-## 🚀 Release Flow Components
+| Key                            | Effect                                                                        |
+|--------------------------------|-------------------------------------------------------------------------------|
+| `enabled`                      | Branch is scanned at all                                                      |
+| `need_pr`                      | Direct commit vs update PR (table above)                                      |
+| `pre_release`                  | Validated only; the FAR channel comes from `preRelease` on each template entry |
+| `descriptor_build_offset`      | Set: version is `<stem>.<offset + run number>`; empty: build segment +1       |
+| `yarn_lock_update`             | `always`, `on_package_change` or `never`                                      |
+| `ruleset.enabled`              | Branch ruleset with the required check (and merge queue, if enabled)          |
+| `ruleset.merge_queue.*`        | Queue sizing and `check_response_timeout_minutes`                             |
+| `deployment.*`                 | Merge group deployment through `<folder>/<job>` in Jenkins (see Snapshot Flow) |
 
-### 1. Module Release Flows
+## Couplings that are easy to miss
 
-#### Java Module Releases
-*Based on [CI flow [release] - Modules](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887488514/CI+flow+release)*
+- `need_pr` and `ruleset.enabled` change together. Release PR Check and Merge Queue Check post nothing (or reject)
+  for a branch with `need_pr: false`, so a ruleset on it blocks every PR; and the direct commit of a `need_pr: false`
+  branch pushes with platform-lsp `github.token`, which the ruleset blocks unless that identity can bypass it.
+- While the update PR sits in the merge queue, GitHub locks the update branch. Update runs in that window are skipped
+  with a warning; the next run after the queue entry clears picks up the changes.
+- Post-Merge Flow deletes the update branch only if it still points at the merged head; a branch that moved on is kept.
+- An update PR missing the configured `labels` gets no check run, so the required check never reports.
+- The platform `version` in the template must keep its trailing build segment; version calculation needs it.
 
-**Trigger**: Version tag creation (e.g., `v1.2.0`)
+## Related
 
-**Process Flow**:
-1. **Tag Detection**: GitHub tag creation triggers release workflow
-2. **Release Branch Validation**: Ensures release branch exists and is properly prepared
-3. **Final Build Process**:
-   - **Maven Release Build**: Clean compilation with release profile
-   - **Comprehensive Testing**: Full test suite execution
-   - **Security Scanning**: Vulnerability and compliance checks
-   - **Documentation Generation**: API docs and release notes
-4. **Artifact Creation**:
-   - **Release JAR**: Non-SNAPSHOT Maven artifact
-   - **Docker Image**: Production container with release tag
-   - **Module Descriptor**: Final API specification
-5. **Publishing Pipeline**:
-   - **Maven Central**: Official Java artifact repository
-   - **Docker Hub**: Production container registry
-   - **FOLIO Registry**: Module descriptor publishing
-6. **Release Finalization**:
-   - **GitHub Release**: Official release creation with notes
-   - **Tag Verification**: Ensure proper tag association
-   - **Notification**: Team and stakeholder notifications
-
-**Version Pattern**: `x.y.z` (semantic versioning without SNAPSHOT)
-
-#### UI/Stripes Module Releases
-*Based on [CI flow [release] - Modules](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887488514/CI+flow+release)*
-
-**Trigger**: Version tag creation (e.g., `v2.1.0`)
-
-**Process Flow**:
-1. **Tag Detection**: GitHub tag creation triggers release workflow
-2. **Release Validation**: Release branch and version consistency checks
-3. **Production Build**:
-   - **Node.js Build**: Optimized production compilation
-   - **Test Execution**: Complete UI test suite
-   - **Bundle Optimization**: Minification and optimization
-   - **Accessibility Testing**: WCAG compliance validation
-4. **Artifact Generation**:
-   - **NPM Package**: Production-ready UI module
-   - **Module Descriptor**: UI capabilities and dependencies
-5. **Publishing Process**:
-   - **NPM Registry**: Official NPM package publication
-   - **FOLIO Registry**: UI module descriptor registration
-6. **Release Documentation**:
-   - **Change Log**: Automated changelog generation
-   - **GitHub Release**: Official release with artifacts
-   - **Team Notification**: Release completion alerts
-
-### 2. Application Release Flows
-
-#### Application Descriptor Publishing
-*Based on [CI flow [release] - Applications](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887488514/CI+flow+release)*
-
-**Process Components**:
-
-##### Configuration-Driven Updates
-- **Update Configuration**: Each application's `update-config.yml` defines release branch update behavior
-- **Orchestrated Scanning**: Platform orchestrator triggers updates based on configuration
-- **PR-Based Workflow**: Release branches use pull request workflow for review
-- **Version Filtering**: Release-only module versions (`pre_release: 'false'`)
-
-##### Pull Request Update Flow
-**Trigger**: [`platform-application-update.yml`](./platform-application-update.md) (manual dispatch in kitfox-github) or scheduled execution
-
-**Process**:
-1. **Module Version Discovery**: Query FOLIO registry for release-only module versions
-2. **Application Descriptor Update**: Update with new stable module versions
-3. **Validation Pipeline**:
-   - **Descriptor Generation**: Maven-based descriptor creation
-   - **Interface Validation**: Module interface integrity checks via FAR
-   - **Dependency Validation**: Platform descriptor-based dependency verification
-4. **Pull Request Management**:
-   - **PR Creation/Update**: Automated PR creation or update with changes
-   - **Reviewer Assignment**: Configured team reviewers assigned
-   - **Label Application**: Automated labels for tracking
-5. **Status Reporting**: Comprehensive validation results and notifications
-
-##### Pull Request Merge Flow
-**Trigger**: PR approval and merge to release branch
-
-**Process**:
-1. **Final Validation**: Release PR check validates changes
-2. **Merge Completion**: Changes merged to release branch
-3. **Registry Publishing**: Application descriptor published to FAR
-4. **Version Management**: Application version incremented
-5. **Team Notification**: Release completion notifications
-
-### 3. Platform Release Flow
-
-#### Complete Platform Bundle Generation
-*Based on [CI flow [release] - Platform](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887488514/CI+flow+release)*
-
-**Process Components**:
-
-##### Platform Scan Flow
-- **Component Monitoring**: Automated scanning for new eureka-component and application versions
-- **Version Comparison**: Analysis of current vs. available versions
-- **Update Coordination**: Pull request creation for platform updates
-- **Implementation**: platform-lsp [`release-scan.yml`](./platform-release-scan.md) (hourly) calls kitfox-github `platform-release-update.yml` for each configured branch
-
-##### Platform PR Update Flow
-**Trigger**: Platform descriptor changes. The webhook listener dispatches kitfox-github [`platform-release-pr-check.yml`](./platform-release-pr-check.md) for platform-lsp pull requests.
-
-**Process**:
-1. **Descriptor Retrieval**: Fetch updated platform descriptor and referenced applications
-2. **Configuration Updates**: Update `package.json` and related configuration files
-3. **Comprehensive Validation**:
-   - **Platform Build**: Complete platform compilation
-   - **Integration Testing**: End-to-end platform testing
-   - **Performance Validation**: Platform performance benchmarks
-4. **Status Management**:
-   - **Success**: Commit validated changes back to PR
-   - **Failure**: Flag PR and alert Release Manager
-5. **Notification Pipeline**: Slack notifications to Release Manager and team
-
-##### Platform PR Merge Flow
-**Trigger**: Platform PR approval and merge
-
-**Process**:
-1. **Final Merge**: Merge approved changes into release branch
-2. **Release Tag Creation**: Create official platform release tag
-3. **Artifact Generation**: Generate complete platform release bundle
-4. **Registry Publishing**: Publish platform artifacts to official repositories
-5. **Release Notification**: Announce platform release to all stakeholders
-
-The release bundle is built by `release-package.yml`, which stays in platform-lsp. See [Release Package Flow](https://github.com/folio-org/platform-lsp/blob/master/.github/docs/release-package-flow.md).
-
-## 📦 Release Artifacts
-
-### Module Artifacts
-- **JAR Files**: Maven artifacts in Maven Central
-- **Docker Images**: Production containers in Docker Hub
-- **NPM Packages**: UI modules in NPM registry
-- **Module Descriptors**: API specifications in FOLIO registry
-
-### Application Artifacts
-- **Application Descriptors**: Module composition definitions
-- **Version Metadata**: Dependency and compatibility information
-- **Configuration Templates**: Deployment configuration examples
-
-### Platform Artifacts
-*Based on [Artifacts [release]](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/889389109/Artifacts+release)*
-
-**Complete Platform Bundle** (tar.gz archive containing):
-- **`platform-descriptor.json`**: Complete platform definition with all component versions
-- **Application Descriptors Folder**: All application compositions and dependencies
-- **`package.json` & `yarn.lock`**: Frontend dependency management for exact reproducibility
-- **`stripes.config.js` & `stripes.modules.js`**: Stripes framework configuration for UI modules
-
-**Platform Bundle Example Structure**:
-```
-platform-lsp-R2-2025.1.tar.gz
-├── platform-descriptor.json
-├── applications/
-│   ├── app-platform-minimal.json
-│   ├── app-acquisitions.json
-│   └── [all 31 application descriptors]
-├── package.json
-├── yarn.lock
-├── stripes.config.js
-└── stripes.modules.js
-```
-
-## 🔍 Validation and Quality Assurance
-
-### Multi-Level Validation
-- **Syntax Validation**: JSON structure and schema compliance
-- **Dependency Resolution**: Module and application compatibility verification
-- **Security Scanning**: Vulnerability assessment and compliance checking
-- **Performance Testing**: Load and performance benchmark validation
-
-### Release Criteria
-- **All Tests Pass**: 100% test suite success requirement
-- **Security Clearance**: No critical security vulnerabilities
-- **Documentation Complete**: Release notes and changelog updated
-- **Stakeholder Approval**: Required team approvals obtained
-
-## 🚨 Failure Handling and Rollback
-
-### Build Failure Management
-- **Immediate Notification**: Release team alerted of failures
-- **Detailed Logging**: Comprehensive failure analysis provided
-- **Rollback Procedures**: Previous stable version restoration
-- **Issue Tracking**: Automatic issue creation for failure analysis
-
-### Release Validation Failures
-- **Pre-Release Blocking**: Failed validation prevents release publication
-- **Root Cause Analysis**: Detailed failure investigation
-- **Team Escalation**: Critical issues escalated to appropriate teams
-- **Documentation Updates**: Failure lessons incorporated into process
-
-## 📊 Release Metrics and Monitoring
-
-### Key Performance Indicators
-- **Release Success Rate**: Percentage of successful releases
-- **Time to Release**: Duration from tag creation to artifact availability
-- **Quality Metrics**: Test coverage and defect rates
-- **Deployment Readiness**: Time from release to production deployment
-
-### Monitoring and Alerting
-- **Real-time Dashboards**: Release pipeline status monitoring
-- **Automated Alerts**: Failure and success notifications
-- **Trend Analysis**: Release velocity and quality trends
-- **Stakeholder Reports**: Regular release status communication
-
-## 🔧 Implementation Status
-
-### Current Implementation
-- ✅ **Module Release Flows**: Java and UI module release pipelines operational
-- ✅ **Application Publishing**: Automated application descriptor publishing
-- ✅ **Platform Bundle Generation**: Complete platform release artifact creation
-- ✅ **Registry Integration**: Multi-registry publishing pipeline
-- ✅ **Validation Pipeline**: Comprehensive quality assurance processes
-
-### Platform-LSP Release Integration
-- ✅ **Automated Scanning**: Continuous monitoring for release-ready components
-- ✅ **Bundle Generation**: Complete platform archive creation
-- ✅ **Multi-Registry Publishing**: Artifacts published to all required registries
-- ✅ **Release Coordination**: Platform release orchestration across all components
-
-## 🔗 Related Documentation
-
-- [Platform Architecture](https://github.com/folio-org/platform-lsp/blob/master/README.md)
-- [Platform CI Documentation Index](./README.md)
-- [Eureka CI Flow [Release]](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/887488514/CI+flow+release)
-- [Release Artifacts Documentation](https://folio-org.atlassian.net/wiki/spaces/FOLIJET/pages/889389109/Artifacts+release)
-
----
-
-**Status**: Production Active
-**Maintained by**: Kitfox Team DevOps
-**Last Updated**: December 2026
+- [Snapshot Flow](snapshot-flow.md)
+- [Platform CI index](README.md)

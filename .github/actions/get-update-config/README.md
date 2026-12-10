@@ -101,8 +101,8 @@ The `branch_config` output provides a JSON array of objects, each containing:
     },
     "deployment": {
       "enabled": true,
-      "jenkins_job": "folioScheduledProvisioning/createDailySnapshotEureka",
-      "ref_parameter": "PLATFORM_BRANCH",
+      "jenkins_job": "<folder>/<job>",
+      "ref_parameter": "<PARAMETER_NAME>",
       "poll_interval_seconds": 60,
       "timeout_minutes": 280
     }
