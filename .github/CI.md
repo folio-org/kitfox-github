@@ -324,13 +324,14 @@ jobs:
     with:
       app_name: ${{ github.event.repository.name }}
       repo: ${{ github.repository }}
-      branch: 'snapshot'
-      pre_release: 'only'
+      branch: <branch>
       workflow_run_number: ${{ github.run_number }}
-      descriptor_build_offset: '100100000000000'
-      rely_on_FAR: false
-      dry_run: false
-    secrets: inherit
+    secrets:
+      EUREKA_HEADER_KEY: ${{ secrets.EUREKA_HEADER_KEY }}
+      EUREKA_HEADER_VALUE: ${{ secrets.EUREKA_HEADER_VALUE }}
+      EUREKA_REGISTRY_S3_ACCESS_KEY_ID: ${{ secrets.EUREKA_REGISTRY_S3_ACCESS_KEY_ID }}
+      EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY: ${{ secrets.EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY }}
+      EUREKA_CI_SLACK_BOT_TOKEN: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
 ```
 
 ### Workflow Outputs

@@ -1,300 +1,133 @@
-# Branch Ruleset Automation Workflow
+# Branch Ruleset Automation
 
-**Workflows**: `branch-ruleset-automation.yml` (orchestrator) + `branch-ruleset-automation-flow.yml` (per-branch flow)
-**Purpose**: Automatically configures branch protection rules and merge queue settings
-**Type**: `workflow_dispatch` orchestrator calling a reusable `workflow_call` flow
+Keeps the branch rulesets of an application or platform repository in line with its `.github/update-config.yml`.
+An orchestrator, [branch-ruleset-automation.yml](../workflows/branch-ruleset-automation.yml), builds one matrix entry
+per branch and calls [branch-ruleset-automation-flow.yml](../workflows/branch-ruleset-automation-flow.yml), which
+creates, updates or disables the ruleset of that branch and notifies Slack. Everything repository-specific comes from
+the target repository's configuration.
 
-## Overview
+## Trigger
 
-This workflow automatically configures GitHub branch rulesets from a repository's update configuration. It uses a **two-workflow architecture**: an orchestrator builds a matrix from config and dispatches a per-branch flow that handles the update, notifications, and summary.
+- The GitHub App webhook listener dispatches the orchestrator on a `push` to `<default-branch>` of an `<app>`
+  repository or the platform repository that touches `.github/update-config.yml`. The mapping lives in the
+  listener's events configuration; see [listener README](../../gh-app-webhook-listener/README.md). A push with an
+  empty commit list (for example a branch creation) lists no files and does not dispatch.
+- Manual `workflow_dispatch` in kitfox-github with `repo_owner` and `repo_name`.
+- The flow is `workflow_call` only; the orchestrator is its sole caller.
 
-It serves every `folio-org/app-*` repository and `folio-org/platform-lsp`. It is repository-agnostic: everything specific to a repository comes from that repository's `update-config.yml`.
+## Inputs
 
-It runs over every enabled branch, not only release branches — a branch may appear in the matrix in order to have its ruleset *disabled*. It also disables the rulesets it owns whose branch is no longer an enabled entry of the configuration.
+Orchestrator (`workflow_dispatch`):
 
-Features:
-1. **Configurable ruleset parameters** via `update-config.yml`
-2. **Matrix-based execution** - one flow job per branch for parallel processing
-3. **Enforcement control** - `enabled: true` activates rulesets, `enabled: false` disables existing ones, and
-   rulesets of branches dropped from the configuration are disabled
-4. **Per-branch notifications** - each branch gets its own Slack notification and summary
-5. **Configurable merge queue** settings per branch
+| Input        | Type   | Default  | Description                                       |
+|--------------|--------|----------|---------------------------------------------------|
+| `repo_owner` | string | required | Owner of the target repository                    |
+| `repo_name`  | string | required | Target repository name                            |
+| `head_sha`   | string | `''`     | Commit that changed the configuration (for links) |
 
-## Workflow Interface
+Flow (`workflow_call`), filled from the matrix; it also takes `repo_owner`, `repo_name` and `head_sha` as above:
 
-### Inputs
+| Input             | Type   | Default            | Description                                         |
+|-------------------|--------|--------------------|-----------------------------------------------------|
+| `branch`          | string | required           | Branch the ruleset applies to                       |
+| `ruleset_pattern` | string | `"{0}-eureka-ci"`  | Ruleset name pattern, `{0}` is the branch           |
+| `required_checks` | string | `"[]"`             | JSON array of required status checks                |
+| `merge_queue`     | string | `"{}"`             | JSON object with merge queue settings               |
+| `bypass_actors`   | string | `"[]"`             | JSON array of bypass actors                         |
+| `enforcement`     | string | `"active"`         | `active` or `disabled`                              |
 
-| Input        | Description                                   | Required | Type   | Default |
-|--------------|-----------------------------------------------|----------|--------|---------|
-| `repo_owner` | Repository owner (organization or user)       | Yes      | string | -       |
-| `repo_name`  | Repository name                               | Yes      | string | -       |
-| `head_sha`   | Commit SHA that triggered the update          | No       | string | `''`    |
+Flow outputs: `outcome` (`created`, `updated`, `disabled`, `skipped`, `failed`), `ruleset_id`, `message`.
 
-### Permissions
+## Secrets and variables
 
-| Permission      | Level  | Purpose                           |
-|-----------------|--------|-----------------------------------|
-| `contents`      | read   | Read repository content           |
+| Name                          | Kind   | Where it is read                     | Purpose                                         |
+|-------------------------------|--------|--------------------------------------|-------------------------------------------------|
+| `EUREKA_CI_APP_KEY`           | secret | kitfox-github                        | GitHub App private key                          |
+| `EUREKA_CI_SLACK_BOT_TOKEN`   | secret | kitfox-github                        | Slack bot token                                 |
+| `EUREKA_CI_APP_CLIENT_ID`     | var    | kitfox-github                        | GitHub App client id                            |
+| `EUREKA_CI_APP_ID`            | var    | kitfox-github                        | Default for `null` integration and actor ids    |
+| `GENERAL_SLACK_NOTIF_CHANNEL` | var    | kitfox-github                        | General channel; skipped when empty             |
+| `SLACK_NOTIF_CHANNEL`         | var    | target repository, through the API   | Team channel; skipped when missing              |
 
-### Secrets
+The orchestrator reads both secrets from kitfox-github and passes them to the flow explicitly; the flow declares them
+under `on.workflow_call.secrets`.
 
-| Secret                      | Description                       | Required |
-|-----------------------------|-----------------------------------|----------|
-| `EUREKA_CI_APP_KEY`         | GitHub App private key            | Yes      |
-| `EUREKA_CI_SLACK_BOT_TOKEN` | Slack bot token for notifications | Yes      |
+## Permissions and tokens
 
-### Variables
+Workflow permissions: `contents: read`; nothing is written with `github.token`. Every call to the target repository
+(reading the configuration, listing and writing rulesets, reading `SLACK_NOTIF_CHANNEL`) uses a GitHub App token
+minted with `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY`, scoped to the target repository. No
+`permission-*` input is set, so the token carries the App installation's permissions, which must include repository
+administration. The workflow makes no commits.
 
-| Variable                       | Description                          | Required |
-|--------------------------------|--------------------------------------|----------|
-| `EUREKA_CI_APP_CLIENT_ID`      | GitHub App client ID for the App token | Yes    |
-| `EUREKA_CI_APP_ID`             | GitHub App ID for bypass actors and required-check integration | Yes |
-| `SLACK_NOTIF_CHANNEL`          | Team Slack notification channel      | No       |
-| `GENERAL_SLACK_NOTIF_CHANNEL`  | General Slack notification channel   | No       |
+## Configuration
 
-## Workflow Execution Flow
-
-### 1. Prepare Branch Configurations
-**Job**: `prepare`
-
-Reads configuration and builds a matrix of branches to process.
-
-**Steps**:
-1. Generate GitHub App Token
-2. Get Update Configuration (including ruleset config)
-3. Build Matrix - creates one entry per enabled branch with resolved ruleset config, then lists the repository
-   rulesets and adds a `disabled` entry for each ruleset of a dropped branch (see
-   [Enforcement Behavior](#enforcement-behavior)). A failed ruleset listing fails the job, so the run can be
-   retried
-
-**Outputs**:
-- `matrix`: JSON matrix for parallel job execution (includes `enforcement` per branch)
-- `has_branches`: Whether any branches need processing
-- `disabled_count`: Number of rulesets of dropped branches added to the matrix
-
-### 2. Update Rulesets (Matrix)
-**Job**: `update-rulesets`
-
-Calls `branch-ruleset-automation-flow.yml` for each branch using matrix strategy.
-
-**Strategy**:
-- `fail-fast: false` - continue processing other branches if one fails
-- `max-parallel: 5` - limit concurrent jobs
-
-Each matrix entry includes `enforcement: active` or `enforcement: disabled`: from `ruleset.enabled` for an
-enabled branch, always `disabled` for a dropped branch.
-
-### 3. Per-Branch Flow (`branch-ruleset-automation-flow.yml`)
-
-Each flow execution contains three jobs:
-
-1. **Update Ruleset** - Calls `branch-ruleset-management` action with enforcement level
-2. **Send Notifications** - Slack notifications (skipped when outcome is `skipped`)
-3. **Workflow Summary** - Per-branch step summary with notification status
-
-### 4. Workflow Summary (Orchestrator)
-**Job**: `summarize`
-
-Generates an aggregated summary across all branches.
-
-## Ruleset Configuration
-
-Ruleset parameters are now **fully configurable** via `update-config.yml`. See [update-config.md](update-config.md#ruleset-configuration) for complete schema.
-
-### Basic Configuration
+The ruleset of each branch is the global `update_config.ruleset` block merged with the branch's own `ruleset`
+block, on top of built-in defaults (full schema: [Update Configuration Schema](update-config.md)):
 
 ```yaml
 update_config:
   enabled: true
   ruleset:
-    enabled: true
-    pattern: "{0}-eureka-ci"
+    enabled: <true|false>
+    pattern: "<prefix>{0}<suffix>"
     required_checks:
-      - context: "eureka-ci / validate-application"
-        integration_id: null  # Uses EUREKA_CI_APP_ID variable
-    merge_queue:
-      enabled: true
-      merge_method: "SQUASH"
-      grouping_strategy: "ALLGREEN"
+      - context: "<check-context>"
     bypass_actors:
-      - actor_id: null  # Uses EUREKA_CI_APP_ID variable
-        actor_type: "Integration"
+      - actor_type: "Integration"
         bypass_mode: "always"
-
 branches:
-  - R1-2025:
+  - <branch>:
       enabled: true
-      need_pr: true
-      # Inherits global ruleset config
-  - snapshot:
-      enabled: true
-      need_pr: false
       ruleset:
-        enabled: false  # direct-commit branch: no ruleset
+        enabled: <true|false>
 ```
 
-A `need_pr: false` branch takes direct commits, and the `merge_queue` rule rejects direct pushes. Enabling a
-ruleset on such a branch stops its update cadence unless the pushing identity is a bypass actor — and a
-workflow pushing with the default `GITHUB_TOKEN` is not, since `bypass_actors` resolves to the Eureka CI App.
-Keep `ruleset.enabled` and `need_pr` in step, and flip both in the same commit.
+Merge rules:
 
-### Per-Branch Overrides
+- Precedence is defaults, then global `update_config.ruleset`, then the branch `ruleset`.
+- Objects merge key by key at every depth: a branch can change one `merge_queue` key and inherit the rest.
+- Arrays and scalars replace. A branch `required_checks` or `bypass_actors` discards the inherited list, so restate
+  every entry it still needs; omit the key to inherit.
+- The built-in default has `ruleset.enabled: false`; a ruleset becomes active only when the merged `enabled` is
+  `true`.
+- `integration_id` in a required check and `actor_id` in a bypass actor may be `null` or omitted; they resolve to
+  `vars.EUREKA_CI_APP_ID`.
+- The global `pattern` defines ownership (see below); a branch-level `pattern` only names that branch's ruleset.
 
-Each branch can override any global ruleset setting. Objects merge key by key; **arrays are replaced
-wholesale**, so a branch-level `required_checks` or `bypass_actors` discards the inherited list entirely:
+## Enforcement behavior
 
-```yaml
-branches:
-  - R1-2025:
-      enabled: true
-      need_pr: true
-      ruleset:
-        required_checks:
-          - context: "eureka-ci / validate-application"  # restated: the array replaces, not appends
-          - context: "eureka-ci / release-validation"
-        merge_queue:
-          check_response_timeout_minutes: 120  # other merge_queue keys inherited
-```
+For a branch with `enabled: true` that exists in the repository:
 
-A branch that needs the same checks as everyone else should omit `required_checks` entirely and inherit it.
-A required check is a context name, not a workflow: the same name can be published by one workflow on
-`pull_request` and another on `merge_group`.
+| Merged `ruleset.enabled` | Ruleset exists | Result                         |
+|--------------------------|----------------|--------------------------------|
+| `true`                   | no             | Created, active                |
+| `true`                   | yes            | Updated, active                |
+| not `true`               | no             | Skipped                        |
+| not `true`               | yes            | Enforcement set to `disabled`  |
 
-## Enforcement Behavior
+Rulesets of dropped branches: a ruleset is owned by the automation when its name matches the global `pattern`
+(the part in place of `{0}` is the branch). An owned, non-disabled ruleset is disabled when its branch is not an
+`enabled: true` entry: the branch has `enabled: false`, was removed from `branches`, `update_config.enabled` is not
+`true`, or the file is missing (then the default pattern applies).
 
-The `ruleset.enabled` setting maps to ruleset enforcement:
-
-| `ruleset.enabled` | Ruleset exists? | Action                          |
-|--------------------|-----------------|--------------------------------------|
-| `true`             | No              | Creates new active ruleset           |
-| `true`             | Yes             | Updates existing ruleset (active)    |
-| `false`            | No              | Skips (nothing to disable)           |
-| `false`            | Yes             | Sets enforcement to `disabled`       |
-
-### Rulesets of Dropped Branches
-
-A ruleset is owned by the automation when its name matches the global `ruleset.pattern` (`{0}-eureka-ci` by
-default; the part in place of `{0}` is the branch). An owned ruleset with enforcement other than `disabled` is
-set to `disabled` when its branch is not an `enabled: true` entry of the configuration:
-
-| Configuration                                        | Owned rulesets disabled               |
-|------------------------------------------------------|---------------------------------------|
-| Branch has `enabled: false`                          | That branch's ruleset                 |
-| Branch removed from `branches`                       | That branch's ruleset                 |
-| `update_config.enabled: false`                       | All of them                           |
-| `update-config.yml` missing (HTTP 404)               | All of them (default pattern)         |
-
-- Rulesets are never deleted. Enabling the branch again makes its ruleset active again on the next run.
-- A branch with `enabled: true` that does not exist in the repository yet keeps its ruleset as it is.
-- Rulesets whose name does not match the pattern (for example a protection ruleset on `master`) and rulesets
-  that are already disabled are not touched.
+- Rulesets are never deleted; enabling the branch again reactivates its ruleset on the next run.
+- An enabled branch that does not exist yet keeps whatever ruleset it has.
+- Rulesets that do not match the pattern, and already disabled ones, are not touched.
 - A global `pattern` without `{0}` disables nothing; the run logs a warning.
 
-## Usage Examples
+## Design notes
 
-### Manual Trigger
+- A `need_pr: false` branch takes direct pushes, which a merge queue rule rejects unless the pusher is a bypass
+  actor. Keep `ruleset.enabled` and `need_pr` in step and change both in one commit.
+- A required check must be published by the App named in its `integration_id`; a check run created with
+  `github.token` belongs to GitHub Actions and never satisfies the rule.
+- A failed ruleset listing fails the prepare job instead of silently skipping the dropped-branch check, so the run
+  can be retried. The matrix runs with `fail-fast: false`, and the flow is serialized per repository and branch.
 
-```bash
-gh workflow run branch-ruleset-automation.yml \
-  -f repo_owner=folio-org \
-  -f repo_name=app-acquisitions
+## Related
 
-gh workflow run branch-ruleset-automation.yml \
-  -f repo_owner=folio-org \
-  -f repo_name=platform-lsp
-```
-
-### Triggered by GitHub App Webhook
-
-The GitHub App webhook listener dispatches this workflow on a `push` that touches `update-config.yml`. The
-mapping lives in `gh-app-webhook-listener/terraform/environments/github_events_config.json`, with one
-`repository_patterns` entry per repository family:
-
-```json
-{
-  "event_type": "push",
-  "repository_patterns": [
-    {
-      "owner": "folio-org",
-      "repository": "app-*",
-      "branches": "master",
-      "file_patterns": [".github/update-config.yml"],
-      "workflows": [
-        {
-          "owner": "folio-org",
-          "repository": "kitfox-github",
-          "workflow_file": "branch-ruleset-automation.yml",
-          "ref": "master",
-          "inputs": {
-            "repo_owner": "{owner}",
-            "repo_name": "{repository}",
-            "head_sha": "{head_sha}"
-          }
-        }
-      ]
-    },
-    { "owner": "folio-org", "repository": "platform-lsp", "...": "same shape" }
-  ]
-}
-```
-
-Both `folio-org/app-*` and `folio-org/platform-lsp` are wired. The `repository` field is a single fnmatch
-pattern, not a list, so each family needs its own entry.
-
-Two constraints are easy to miss:
-
-- `branches: "master"` — a push touching `update-config.yml` on any other branch does not dispatch.
-- `file_patterns` is matched against the union of `added`, `modified` and `removed` across the push's
-  `commits`. A push that carries an empty `commits` array, such as a force-push or a branch creation, matches
-  nothing and does not dispatch.
-
-## Troubleshooting
-
-### Common Issues
-
-**No Rulesets Created**:
-1. Verify update-config.yml exists
-2. Check `enabled: true` in config
-3. Verify `ruleset.enabled: true` for the branch, globally or per branch
-4. Confirm branches actually exist in repository
-5. A branch whose own `enabled` is not `true` gets no ruleset; its existing ruleset is disabled (see
-   [Rulesets of Dropped Branches](#rulesets-of-dropped-branches))
-
-**Required Check Never Satisfied** (PR stuck on "Expected — waiting for status to be reported"):
-The `required_checks` context must match the published check run by name **and** by publishing app.
-`integration_id` resolves to `EUREKA_CI_APP_ID`, so a check run created with the default `GITHUB_TOKEN` is
-published by the GitHub Actions app and will not satisfy the rule. Publish it with an Eureka CI App token.
-
-**Ruleset Update Failed**:
-1. Check GitHub App has admin permissions
-2. Verify EUREKA_CI_APP_ID variable is set
-3. Review workflow logs for API errors
-
-**Matrix Job Failures**:
-- Check individual matrix job logs
-- Other branches continue processing even if one fails
-
-### Debug Commands
-
-**View Existing Rulesets**:
-```bash
-gh api repos/folio-org/app-acquisitions/rulesets
-```
-
-**View Configuration**:
-```bash
-gh api repos/folio-org/app-acquisitions/contents/.github/update-config.yml \
-  --jq '.content' | base64 -d
-```
-
-## Related Documentation
-
-- **[Update Config Schema](update-config.md)**: Complete configuration schema including ruleset settings
-- **[Merge Queue Check](merge-queue-check.md)**: Merge queue validation
-- **[Branch Ruleset Management Action](../actions/branch-ruleset-management/README.md)**: Ruleset management action
-
----
-
-**Last Updated**: November 2026
-**Workflow Version**: 2.2
-**Compatibility**: Requires repository admin permissions and EUREKA_CI_APP_ID variable
+- [Update Configuration Schema](update-config.md)
+- [Merge Queue Check](merge-queue-check.md)
+- [Branch Ruleset Management action](../actions/branch-ruleset-management/README.md)
+- [Get Update Config action](../actions/get-update-config/README.md)

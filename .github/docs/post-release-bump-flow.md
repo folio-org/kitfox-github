@@ -1,83 +1,66 @@
 # Post-Release Bump (Flow)
 
-**Workflow**: `kitfox-github/.github/workflows/post-release-bump-flow.yml`
-**Type**: `workflow_call` reusable workflow (per-app worker)
-**Called by**: `platform-post-release-bump.yml` in this repository (operator runbook: [platform-post-release-bump.md](platform/platform-post-release-bump.md))
+Per-application worker that moves the snapshot line past a release: it reads the version on `<release-branch>` and
+bumps the `pom.xml` version on the target branch to the next minor snapshot. Source:
+[post-release-bump-flow.yml](../workflows/post-release-bump-flow.yml).
 
-This document covers the per-app component contract: inputs, the bump sequence, failure semantics, and the result artifact shape. For operator-facing run procedure, see the orchestrator doc.
+## Trigger
+
+`workflow_call` only, from the platform post-release bump orchestrator in kitfox-github
+([Platform Post-Release Bump](platform/platform-post-release-bump.md)), as a per-application matrix. The
+[dependency refresh](dependency-refresh-flow.md) phase runs after it in the same orchestrator.
 
 ## Inputs
 
-| Input | Type | Required | Notes |
-|---|---|---|---|
-| `app_name` | string | yes | Application name (e.g., `app-acquisitions`). Used in artifact names and logs. |
-| `repo` | string | yes | Target repository in `org/repo` form (e.g., `folio-org/app-acquisitions`). |
-| `release_branch` | string | yes | Release branch to read the base version from (e.g., `R1-2026`). |
-| `target_branch` | string | no (default `snapshot`) | Branch to bump — current version is read from here, the pom edit is committed here. Default `snapshot` is correct for the standard post-release workflow; configurable for non-standard lineages. |
-| `dry_run` | boolean | no (default `false`) | When true, preflight + version compute + pom edit run; commit-and-push skips the actual push. |
+| Input            | Type    | Default      | Description                                                       |
+|------------------|---------|--------------|-------------------------------------------------------------------|
+| `app_name`       | string  | required     | Application name (`<app>`); scopes the App token and names artifacts |
+| `repo`           | string  | required     | Target repository, `<org>/<app>`                                  |
+| `release_branch` | string  | required     | Release branch to read the base version from, pattern `R<N>-<YYYY>` |
+| `target_branch`  | string  | `"snapshot"` | Branch to bump                                                    |
+| `dry_run`        | boolean | `false`      | Compute and edit, but do not push                                 |
 
-## Per-App Sequence
+The result artifact `result-<app>` holds `status` (`success`, `skipped`, `failed`), `release_branch_version`,
+`previous_snapshot_version`, `new_snapshot_version`, `commit_sha`, `failure_reason` and `skipped_reason`.
 
-1. **Mint App token** — single-repo-scoped token via `actions/create-github-app-token@v3` using `vars.EUREKA_CI_APP_CLIENT_ID` + `secrets.EUREKA_CI_APP_KEY`, with `owner: folio-org` and `repositories: ${{ inputs.app_name }}`. Least-privilege per matrix shard.
-2. **Preflight** — confirms the release branch and `snapshot` branch exist via `gh api repos/folio-org/<app>/branches/<branch>`. Fast-fail with `release_branch_missing` or `snapshot_branch_missing`.
-3. **Collect release-branch version** — calls the shared [`collect-app-version`](../actions/collect-app-version/README.md) action with `branch: <release_branch>`. The action reads `pom.xml` via the GitHub Contents API and returns `version`, `major`, `minor`, `patch`, `is_snapshot`. RANCHER-2977 retired mvn-based reads, so no Maven Central dependency.
-4. **Validate release version is not SNAPSHOT** — if the action returns `is_snapshot == 'true'`, fail with `pom_invalid_release_version`. Release branches must hold a clean `X.Y.Z` version.
-5. **Compute target** — `<major>.<minor + 1>.0-SNAPSHOT`.
-6. **Collect target-branch version** — same action, `branch: <target_branch>` (default `snapshot`). Returns the same output shape.
-7. **Idempotency** — numeric tuple comparison on `(major, minor, patch)`. If `snapshot ≥ target`, the run resolves to `status=skipped`, `skipped_reason=already_at_or_above_target`. Snapshot is never downgraded.
-8. **Checkout snapshot** — `actions/checkout@v4` against `ref: snapshot` with the App token.
-9. **Edit `pom.xml`** — targeted `awk` that rewrites the first `<version>` element on the file. The project version is the first `<version>` in every FOLIO app pom (no `<parent>` block in any of them). `application.template.json` references `${project.version}` so it cascades on the next CI build — no second file to edit.
-10. **Commit & push** — via the reusable `commit-and-push-changes.yml` workflow with `use_github_app: true` and `branch: snapshot`. The App must be in the snapshot branch ruleset's `bypass_actors` for the push to succeed; this is already configured by every app's `update-config.yml` (`actor_type: Integration, bypass_mode: always`).
-11. **Result artifact** — `result-<app>.json` uploaded for orchestrator aggregation.
+## Secrets and variables
 
-## Result Artifact
+| Name                      | Kind   | Required | Purpose                       |
+|---------------------------|--------|----------|-------------------------------|
+| `EUREKA_CI_APP_KEY`       | secret | yes      | GitHub App private key        |
+| `EUREKA_CI_APP_CLIENT_ID` | var    | yes      | GitHub App client id          |
 
-`result-<app_name>.json`:
+The secret is declared under `on.workflow_call.secrets` as optional, but the token step fails without it. The
+orchestrator passes it explicitly; the variable resolves in kitfox-github.
 
-```json
-{
-  "application": "app-acquisitions",
-  "status": "success | skipped | failed",
-  "release_branch": "R1-2026",
-  "release_branch_version": "2.0.0",
-  "previous_snapshot_version": "1.2.0-SNAPSHOT",
-  "new_snapshot_version": "2.1.0-SNAPSHOT",
-  "commit_sha": "abc1234",
-  "failure_reason": "",
-  "skipped_reason": "",
-  "dry_run": false
-}
-```
+## Permissions and tokens
 
-Uploaded with `actions/upload-artifact@v4` and name `result-<app_name>`. The orchestrator's `collect-results` job downloads with `pattern: "result-*"`, `merge-multiple: true`.
+Workflow permissions: `contents: write`. The prepare job mints a GitHub App token
+(`vars.EUREKA_CI_APP_CLIENT_ID`, `secrets.EUREKA_CI_APP_KEY`) scoped to the single repository `<app>`, without
+`permission-*` inputs, and uses it for preflight, version reads and checkout. The commit goes through
+[commit-and-push-changes.yml](commit-and-push-changes.md) with `use_github_app: true` regardless of the repository,
+which mints its own token with `permission-contents: write`. Commits are authored by `eureka-ci[bot]`, which must be a
+bypass actor of the target branch ruleset.
 
-## Failure Reason Codes
+## Design notes
 
-| Reason | Meaning | Remediation |
-|---|---|---|
-| `release_branch_missing` | The release branch does not exist on the target repo. | Confirm `platform-release-preparation.yml` ran for this app, or drop the app from scope. |
-| `snapshot_branch_missing` | The `snapshot` branch does not exist on the target repo. | Investigate the repo state — every Eureka-CI app should have a `snapshot` branch. |
-| `pom_release_read_failed` | The `collect-app-version` action failed reading the release branch's `pom.xml`. Action's `error_category` (`POM_NOT_FOUND` or `INVALID_VERSION_FORMAT`) is surfaced in the step logs. | Inspect the pom on the release branch; check the App token has read access. |
-| `pom_invalid_release_version` | Release-branch version carries `-SNAPSHOT`. Release branches must hold a clean `X.Y.Z` version. | Investigate the release-prep run for that app before retrying. |
-| `pom_snapshot_read_failed` | The `collect-app-version` action failed reading snapshot's `pom.xml`. Same surface as `pom_release_read_failed`. | Inspect the pom on `snapshot`. |
-| `pom_edit_no_op` | The `awk` transform produced no diff (defensive — should not normally trigger after the idempotency step). | Investigate the pom structure and retry. |
-| `commit_failed` | `commit-and-push-changes.yml` failed (push rejected, network error, etc.). | Check the push step logs. Verify the App is in the snapshot ruleset's `bypass_actors`. |
+- Target version is `<release-major>.<release-minor+1>.0-SNAPSHOT`. A release branch whose version is itself a
+  snapshot fails the run (`pom_invalid_release_version`).
+- Idempotent: when the target branch is already at or above the target version, the run resolves to `skipped` with
+  reason `already_at_or_above_target`. The snapshot line is never downgraded.
+- Only the first `<version>` element of `pom.xml` is rewritten. `application.template.json` takes its version from
+  the pom, so no second file is edited.
+- Versions are read through the [collect-app-version](../actions/collect-app-version/README.md) action, which uses
+  the Contents API rather than Maven.
+- Preflight addresses `folio-org/<app>` directly; a missing target branch is reported as `snapshot_branch_missing`
+  whatever `target_branch` is.
 
-## Skipped Reason Codes
+Failure reasons: `release_branch_missing`, `snapshot_branch_missing`, `pom_release_read_failed`,
+`pom_invalid_release_version`, `pom_snapshot_read_failed`, `pom_edit_no_op`, `commit_failed`.
 
-| Reason | Meaning |
-|---|---|
-| `already_at_or_above_target` | Snapshot's `(major, minor, patch)` ≥ target's. No action needed. |
+## Related
 
-## Authentication
-
-- One GitHub App token is minted **per matrix shard**, scoped to a **single target repository** via `repositories: ${{ inputs.app_name }}`. A token leak in one shard's logs cannot compromise other repos.
-- Auth requires `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` in the repository the workflow runs in.
-- For the push to succeed, the App identity must be in the snapshot branch ruleset's `bypass_actors`. This is already configured in every app's `update-config.yml`.
-
-## Related Workflows
-
-- `commit-and-push-changes.yml` — reused for the commit step; see [`commit-and-push-changes.md`](commit-and-push-changes.md).
-- `dependency-refresh-flow.yml` — the dep-refresh phase that follows this flow in the orchestrator. Refreshes `application.template.json` constraints when a dependee crossed a major boundary during the bump. See [`dependency-refresh-flow.md`](dependency-refresh-flow.md).
-- `release-preparation-flow.yml` — the per-app worker for release branch creation, called by `platform-release-preparation.yml`. This flow runs *after* release-preparation completes.
-- `application-update-flow.yml` — the per-app worker for routine snapshot module-version updates. Different concern: it bumps module versions in `application.template.json`, not the project version in `pom.xml`.
+- [Platform Post-Release Bump](platform/platform-post-release-bump.md)
+- [Dependency Refresh (Flow)](dependency-refresh-flow.md)
+- [Release Preparation (Flow)](release-preparation-flow.md)
+- [Commit and Push Changes](commit-and-push-changes.md)
