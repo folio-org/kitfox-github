@@ -319,6 +319,38 @@
           ]
         }
       ]
+    },
+    {
+      "event_type": "workflow_run",
+      "actions": ["completed"],
+      "repository_patterns": [
+        {
+          "owner": "folio-org",
+          "repository": ["mod-*", "edge-*", "ui-*", "stripes-*", "mgr-*", "folio-module-sidecar", "Net-Z3950-FOLIO"],
+          "branches": ["master", "main", "v[0-9]*"],
+          "conclusions": ["success"],
+          "workflow_paths": [
+            ".github/workflows/maven.y*ml",
+            ".github/workflows/gradle.y*ml",
+            ".github/workflows/go.y*ml",
+            ".github/workflows/ui.y*ml",
+            ".github/workflows/graphql.y*ml",
+            ".github/workflows/z3950.y*ml"
+          ],
+          "workflows": [
+            {
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "application-update-router.yml",
+              "ref": "master",
+              "inputs": {
+                "source_repository": "{repository}",
+                "run_id": "{run_id}"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
