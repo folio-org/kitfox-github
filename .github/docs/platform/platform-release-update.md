@@ -4,7 +4,7 @@
 
 The Platform Release Update workflow ([`platform-release-update.yml`](../../workflows/platform-release-update.yml)) is a reusable wrapper that provides a stable interface for triggering platform release branch updates. It delegates the update to the Platform Release Update Flow workflow, then sends Slack notifications and writes the run summary.
 
-It lives in kitfox-github and is called by [`platform-release-scan.yml`](platform-release-scan.md). It runs in the context of the calling repository (platform-lsp), with that repository's `github.token`.
+It lives in kitfox-github and is called by the platform-lsp [`release-scan.yml`](platform-release-scan.md). It runs in the context of the calling repository (platform-lsp), with that repository's `github.token`.
 
 ## 🎯 Purpose
 
@@ -143,7 +143,7 @@ jobs:
 
 ### From Matrix Strategy
 
-This is how [`platform-release-scan.yml`](platform-release-scan.md) calls it, with one matrix entry per configured branch.
+This is how the platform-lsp [`release-scan.yml`](platform-release-scan.md) calls it, with one matrix entry per configured branch.
 
 ```yaml
 jobs:
@@ -281,7 +281,7 @@ concurrency:
 
 ## 🔗 Related Workflows
 
-- **[platform-release-scan.yml](platform-release-scan.md)** – Orchestrates updates across multiple release branches (calls this workflow)
+- **[platform-lsp release-scan.yml](platform-release-scan.md)** – Orchestrates updates across multiple release branches (calls this workflow)
 - **[platform-release-update-flow.yml](platform-release-update-flow.md)** – Implements the actual update logic (called by this workflow)
 - **[release-package.yml](https://github.com/folio-org/platform-lsp/blob/master/.github/docs/release-package-flow.md)** – Packages platform releases (stays in platform-lsp)
 

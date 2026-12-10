@@ -128,7 +128,7 @@ See [Application Update](./platform-application-update.md).
 
 **Trigger**: platform-lsp `release-scan.yml` (hourly cron), via the `snapshot` entry in platform-lsp `.github/update-config.yml`
 
-The snapshot branch runs through the **same** chain as the release branches: the platform-lsp caller `release-scan.yml` → kitfox-github `platform-release-scan.yml` → `platform-release-update.yml` → `platform-release-update-flow.yml`. The chain runs in platform-lsp context with its `github.token`. The former bash implementation is removed.
+The snapshot branch runs through the **same** chain as the release branches: the platform-lsp `release-scan.yml` branch matrix → kitfox-github `platform-release-update.yml` → `platform-release-update-flow.yml`. The chain runs in platform-lsp context with its `github.token`. The former bash implementation is removed.
 
 **Configuration**:
 

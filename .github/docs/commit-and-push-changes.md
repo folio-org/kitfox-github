@@ -83,9 +83,8 @@ kitfox-github. The App token is limited to the target repository and `contents: 
 - Useful for cleaning up generated state files
 
 ### 6. Git Configuration
-- Sets up bot identity based on authentication mode:
-  - GitHub App: `eureka-ci[bot]`
-  - Standard: `github-actions[bot]`
+- Commits as `eureka-ci[bot]` in both modes, so the commits pass the organization CLA check. Without the GitHub App
+  the push still uses `github.token`
 - Configures Git for automated commits
 
 ### 7. Branch Management

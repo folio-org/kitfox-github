@@ -6,7 +6,7 @@ The workflows live in `folio-org/kitfox-github` under `.github/workflows/platfor
 
 | Trigger | Workflows | Runs in | Credentials |
 |---------|-----------|---------|-------------|
-| Schedule (hourly) and manual dispatch in platform-lsp | `platform-release-scan.yml` → `platform-release-update.yml` → `platform-release-update-flow.yml` (`workflow_call`) | platform-lsp, through the thin caller `release-scan.yml` | `github.token` of platform-lsp; commits and pull requests by `github-actions[bot]` |
+| Schedule (hourly) and manual dispatch in platform-lsp | platform-lsp `release-scan.yml` (branch matrix) → `platform-release-update.yml` → `platform-release-update-flow.yml` (`workflow_call`) | platform-lsp | `github.token` of platform-lsp; commits authored by `eureka-ci[bot]`, pull requests opened by `github-actions[bot]` |
 | Webhook listener dispatch | `platform-release-pr-check.yml`, `platform-merge-queue-check.yml`, `platform-post-merge-flow.yml` | kitfox-github | Eureka CI GitHub App token scoped to platform-lsp |
 | Manual `workflow_dispatch` | `platform-application-update.yml`, `platform-release-preparation.yml`, `platform-post-release-bump.yml`, `platform-toggle-app-workflow.yml` | kitfox-github | Eureka CI GitHub App key passed to the reusable flows |
 
