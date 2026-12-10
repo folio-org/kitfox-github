@@ -121,8 +121,8 @@ jobs:
 
       - name: Configure Git
         env:
-          USER_NAME: ${{ inputs.use_github_app && 'eureka-ci[bot]' || 'github-actions[bot]' }}
-          USER_EMAIL: ${{ inputs.use_github_app && '223025417+eureka-ci[bot]@users.noreply.github.com' || '41898282+github-actions[bot]@users.noreply.github.com' }}
+          USER_NAME: 'eureka-ci[bot]'
+          USER_EMAIL: '223025417+eureka-ci[bot]@users.noreply.github.com'
         run: |
           set -eo pipefail
           
