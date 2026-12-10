@@ -78,10 +78,12 @@ Runs for the same repository and branch are serialized (`concurrency`).
 4. Get Update Configuration from the application's `master` branch via `get-update-config`.
 5. Validate Configuration (see below).
 6. Resolve Compared Commits: `pr.base.sha` → `pr.head.sha` in PR mode; the parent of `head_sha` → `head_sha` in push
-   mode.
+   mode. When `application.lock.json` is added by the compared commits (the first update of the repository or the
+   branch), the compare step is skipped.
 7. Compare with Previous State: `compare-state-files` computes the module diff; on an HTTP error against either SHA
    the step fails loud.
-8. Build Release Notes: the diff as an "Updated Modules:" list; empty when no module changed.
+8. Build Release Notes: the diff as an "Updated Modules:" list; empty when no module changed or the compare was
+   skipped.
 
 The pre-check reads only public data and uses the workflow's `GITHUB_TOKEN`, not the GitHub App.
 
