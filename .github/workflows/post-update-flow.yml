@@ -176,17 +176,27 @@ jobs:
         run: |
           set -eo pipefail
           if [[ "$MODE" == "pr" ]]; then
-            echo "base=$PR_BASE_SHA" >> "$GITHUB_OUTPUT"
-            echo "head=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          else
+            base=$(gh api "repos/$REPO_OWNER/$REPO_NAME/commits/$HEAD_SHA" --jq '.parents[0].sha')
+            head="$HEAD_SHA"
           fi
-          parent=$(gh api "repos/$REPO_OWNER/$REPO_NAME/commits/$HEAD_SHA" --jq '.parents[0].sha')
-          echo "base=$parent" >> "$GITHUB_OUTPUT"
-          echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+          state_status=$(gh api "repos/$REPO_OWNER/$REPO_NAME/compare/$base...$head" \
+            --jq '.files[] | select(.filename == "application.lock.json") | .status')
+          if [[ "$state_status" == "added" ]]; then
+            echo "base_has_state=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::application.lock.json is new in this update, release notes are skipped"
+          else
+            echo "base_has_state=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Compare with Previous State
         id: compare
-        if: steps.validate-config.outputs.should_process == 'true'
+        if: steps.validate-config.outputs.should_process == 'true' && steps.commits.outputs.base_has_state == 'true'
         uses: folio-org/kitfox-github/.github/actions/compare-state-files@master
         with:
           repo: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
