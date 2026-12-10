@@ -1,0 +1,221 @@
+name: Application Update Router
+
+run-name: >-
+  Update router • ${{ inputs.source_repository }} • run ${{ inputs.run_id }}${{ inputs.dry_run && ' [dry run]' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repository:
+        description: 'Module repository the build ran in'
+        required: true
+        type: string
+      run_id:
+        description: 'ID of the module build run'
+        required: true
+        type: string
+      dry_run:
+        description: 'Report the matched applications without starting their update'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    name: Find Applications
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      applications: ${{ steps.match.outputs.applications || '[]' }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OWNER: folio-org
+      SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: Validate Inputs
+        run: |
+          if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::source_repository must be a repository name without the owner"
+            exit 1
+          fi
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::run_id must be a number"
+            exit 1
+          fi
+
+      - name: Check Module Build
+        id: build
+        run: |
+          set -eo pipefail
+
+          repo="$OWNER/$SOURCE_REPOSITORY"
+          run=$(gh api "repos/$repo/actions/runs/$RUN_ID")
+          url=$(jq -r '.html_url' <<<"$run")
+          ref=$(jq -r '.head_branch // ""' <<<"$run")
+
+          skip() {
+            echo "::notice::$repo run $RUN_ID: $1, no application update"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            printf '### Module build\n\n[%s run %s](%s): %s. No application is updated.\n' \
+              "$SOURCE_REPOSITORY" "$RUN_ID" "$url" "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          [[ "$(jq -r '.conclusion' <<<"$run")" == "success" ]] || skip "the run did not succeed"
+          [[ "$(jq -r '.event' <<<"$run")" != pull_request* ]] || skip "the run belongs to a pull request"
+          [[ "$(jq -r '.head_repository.full_name' <<<"$run")" == "$repo" ]] || skip "the run was started from a fork"
+
+          jobs=$(gh api --paginate "repos/$repo/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "success") | .name')
+          grep -qiE 'publish module ?descriptor$' <<<"$jobs" || skip "the run did not publish a module descriptor"
+
+          if [[ "$ref" =~ ^v[0-9] ]]; then channel=release; else channel=prerelease; fi
+
+          case "$SOURCE_REPOSITORY" in
+            ui-*)            module="folio_${SOURCE_REPOSITORY#ui-}" ;;
+            stripes-*)       module="folio_$SOURCE_REPOSITORY" ;;
+            Net-Z3950-FOLIO) module="mod-z3950" ;;
+            *)               module="$SOURCE_REPOSITORY" ;;
+          esac
+
+          {
+            echo "published=true"
+            echo "module=$module"
+            echo "channel=$channel"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::$module published by $repo run $RUN_ID ($channel)"
+          printf '### Module build\n\n| Module | Build | Run |\n|---|---|---|\n| %s | %s | [%s](%s) |\n\n' \
+            "$module" "$channel" "$RUN_ID" "$url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Match Applications
+        id: match
+        if: steps.build.outputs.published == 'true'
+        env:
+          MODULE: ${{ steps.build.outputs.module }}
+          CHANNEL: ${{ steps.build.outputs.channel }}
+        run: |
+          set -eo pipefail
+
+          apps=$(gh api graphql --paginate -f search="org:$OWNER app- in:name archived:false" -f query='
+            query($search: String!, $endCursor: String) {
+              search(query: $search, type: REPOSITORY, first: 100, after: $endCursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes { ... on Repository {
+                  name
+                  defaultBranchRef { name }
+                  config: object(expression: "HEAD:.github/update-config.yml") { ... on Blob { text } }
+                } }
+              }
+            }' --jq '.data.search.nodes[]
+              | select((.name | startswith("app-")) and .config.text)
+              | {name, ref: .defaultBranchRef.name, config: .config.text} | tojson')
+          [[ -n "$apps" ]] || { echo "::error::No application repository with an update configuration was found"; exit 1; }
+
+          branches='[]'
+          while IFS= read -r app; do
+            name=$(jq -r '.name' <<<"$app")
+            if ! config=$(jq -r '.config' <<<"$app" | yq -o=json -I=0 '.' -); then
+              echo "::warning::$name: update-config.yml is not valid YAML, skipped"
+              continue
+            fi
+            branches=$(jq -c --argjson app "$app" --argjson config "$config" '
+              . + [$config
+                | select((.update_config.enabled | tostring) == "true")
+                | .branches[]? | objects | to_entries[]
+                | select((.value.enabled | tostring) == "true")
+                | {name: $app.name, ref: $app.ref, branch: .key}]' <<<"$branches")
+          done <<<"$apps"
+
+          query=$(jq -r --arg owner "$OWNER" '
+            "query {" + (to_entries | map(
+              "r\(.key): repository(owner: \($owner | @json), name: \(.value.name | @json)) "
+              + "{ object(expression: \("\(.value.branch):application.template.json" | @json)) { ... on Blob { text } } }"
+            ) | join(" ")) + "}"' <<<"$branches")
+          gh api graphql -f query="$query" > templates.json
+
+          jq -r --argjson branches "$branches" '
+            .data as $data | $branches | to_entries[]
+            | select($data["r\(.key)"].object.text | (. != null) and ((try fromjson catch null) == null))
+            | "::warning::\(.value.name) \(.value.branch): application.template.json is not valid JSON, skipped"' templates.json
+
+          matches=$(jq -c --argjson branches "$branches" --arg module "$MODULE" --arg channel "$CHANNEL" '
+            .data as $data
+            | [$branches | to_entries[]
+                | .value as $target
+                | ($data["r\(.key)"].object.text // "null" | try fromjson catch null) // {}
+                | [(.modules // [])[], (.uiModules // [])[]]
+                | map(select(.name == $module) | (.preRelease // "true") | tostring)
+                | select(any(.[]; if $channel == "release" then . != "only" else . != "false" end))
+                | $target]
+            | group_by(.name)
+            | map({name: .[0].name, ref: .[0].ref, branches: (map(.branch) | join(", "))})' templates.json)
+
+          echo "applications=$matches" >> "$GITHUB_OUTPUT"
+          echo "::notice::$MODULE ($CHANNEL): $(jq -r 'map(.name) | if length > 0 then join(", ") else "no application" end' <<<"$matches")"
+          {
+            echo "### Applications"
+            echo
+            if [[ "$matches" == "[]" ]]; then
+              echo "No enabled application branch takes a $CHANNEL version of $MODULE."
+            else
+              echo "| Application | Branches |"
+              echo "|---|---|"
+              jq -r '.[] | "| \(.name) | \(.branches) |"' <<<"$matches"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch:
+    name: Update ${{ matrix.application.name }}
+    needs: route
+    if: needs.route.outputs.applications != '[]' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      matrix:
+        application: ${{ fromJson(needs.route.outputs.applications) }}
+      fail-fast: false
+      max-parallel: 5
+    steps:
+      - name: Generate App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
+          owner: folio-org
+          repositories: ${{ matrix.application.name }}
+          permission-actions: write
+
+      - name: Start Application Update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APPLICATION: ${{ matrix.application.name }}
+          REF: ${{ matrix.application.ref }}
+        run: |
+          set -eo pipefail
+
+          workflow="repos/folio-org/$APPLICATION/actions/workflows/update-scheduler.yml"
+          state=$(gh api "$workflow" --jq '.state')
+          result="update started"
+
+          case "$state" in
+            active) ;;
+            disabled_inactivity)
+              gh api -X PUT "$workflow/enable"
+              result="scheduler re-enabled after inactivity, update started"
+              ;;
+            *)
+              echo "::notice::$APPLICATION: the update scheduler is $state, skipped"
+              echo "- $APPLICATION: skipped, the update scheduler is \`$state\`" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+          esac
+
+          gh api -X POST "$workflow/dispatches" -f ref="$REF"
+          echo "::notice::$APPLICATION: $result"
+          echo "- $APPLICATION: $result" >> "$GITHUB_STEP_SUMMARY"
