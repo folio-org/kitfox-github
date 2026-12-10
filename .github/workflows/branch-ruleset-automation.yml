@@ -153,7 +153,9 @@ jobs:
       merge_queue: ${{ toJson(matrix.ruleset.merge_queue) }}
       bypass_actors: ${{ toJson(matrix.ruleset.bypass_actors) }}
       enforcement: ${{ matrix.enforcement }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
+      EUREKA_CI_SLACK_BOT_TOKEN: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
 
   summarize:
     name: Workflow Summary

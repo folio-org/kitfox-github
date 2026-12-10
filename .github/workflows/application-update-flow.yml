@@ -507,7 +507,8 @@ jobs:
       dry_run: ${{ inputs.dry_run }}
       use_github_app: ${{ inputs.use_github_app }}
       source_branch: ${{ needs.prepare-context.outputs.target_branch }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   manage-pr:
     name: Manage Pull Request

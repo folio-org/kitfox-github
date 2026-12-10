@@ -383,7 +383,9 @@ jobs:
       base_branch: ${{ needs.pre-check.outputs.base_branch }}
       release_notes: ${{ needs.pre-check.outputs.release_notes }}
       use_github_app: true
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
+      EUREKA_CI_SLACK_BOT_TOKEN: ${{ secrets.EUREKA_CI_SLACK_BOT_TOKEN }}
 
   notify:
     name: Send Notifications

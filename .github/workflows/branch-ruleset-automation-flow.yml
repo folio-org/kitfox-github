@@ -47,6 +47,11 @@ on:
         required: false
         type: string
         default: 'active'
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+      EUREKA_CI_SLACK_BOT_TOKEN:
+        required: false
     outputs:
       outcome:
         description: 'Operation outcome of the ruleset update'

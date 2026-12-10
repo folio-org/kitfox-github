@@ -260,7 +260,8 @@ jobs:
         Previous snapshot version: ${{ needs.prepare-bump.outputs.current_snapshot_version }}
         New snapshot version: ${{ needs.prepare-bump.outputs.target_version }}
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   upload_results:
     name: Upload Results
