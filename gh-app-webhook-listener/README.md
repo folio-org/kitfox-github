@@ -29,7 +29,7 @@ GitHub Event → Webhook → AWS Lambda → Trigger Workflow → GitHub Actions
   - Actions: Read & Write
   - Pull Requests: Read
   - Contents: Read
-- **Events**: the App must be subscribed to every event the mapping file uses. The shipped configuration uses `pull_request`, `push`, `check_suite`, `check_run` and `merge_group`; `workflow_run` mappings need the Workflow run event. An unsubscribed event never reaches the listener, so its mappings silently never fire.
+- **Events**: the App must be subscribed to every event the mapping file uses. The shipped configuration uses `pull_request`, `push`, `check_suite`, `check_run`, `merge_group` and `workflow_run`. An unsubscribed event never reaches the listener, so its mappings silently never fire.
 
 ### 3. Workflow Orchestration
 The app triggers workflows in your specified repository to handle all business logic and update check run status.
@@ -383,11 +383,11 @@ nothing and does not dispatch.
 }
 ```
 
-### Keeping the two config files in sync
+### Deployed and example config files
 
-`terraform/environments/github_events_config.json` is the deployed file; `config/github_events_config.example.json`
-is its committed example. They are not generated from one another — edit both. The listener reads the
-deployed file from S3 on every invocation with no caching, so `terraform apply` is enough to roll out a
+`terraform/environments/github_events_config.json` is the deployed file and the source of truth for the mappings.
+`config/github_events_config.example.json` only shows the format and does not follow the deployed file. The listener
+reads the deployed file from S3 on every invocation with no caching, so `terraform apply` is enough to roll out a
 mapping change; no Lambda redeploy is required.
 
 ### Lambda Packaging

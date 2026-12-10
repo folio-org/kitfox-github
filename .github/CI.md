@@ -132,6 +132,11 @@ The workflows follow a layered architecture:
 - Rollback handling on failures
 - Comprehensive output for upstream workflows
 
+#### Application Update Router
+**File**: [`application-update-router.yml`](workflows/application-update-router.yml)
+**Purpose**: Starts the update of the applications that contain a module when the module publishes a new version; dispatched by the webhook listener
+**Documentation**: [Application Update Router Guide](docs/application-update-router.md)
+
 ### Core Utility Workflows
 
 #### Branch Ruleset Automation
@@ -394,6 +399,7 @@ Workflows implement comprehensive error handling:
 - **[Application Update Flow](docs/application-update-flow.md)**: Core application update flow implementation
 - **[Release Application Version Flow](docs/release-application-version-flow.md)**: GitHub Release creation with tagging and asset upload
 - **[Post-Update Flow](docs/post-update-flow.md)**: FAR publishing, update branch cleanup and release after an update lands
+- **[Application Update Router](docs/application-update-router.md)**: Starts application updates when a module publishes a new version
 
 #### Core Utilities
 - **[Commit and Push Changes](docs/commit-and-push-changes.md)**: Git operations management
