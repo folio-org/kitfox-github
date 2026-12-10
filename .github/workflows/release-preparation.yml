@@ -68,6 +68,11 @@ on:
       notification_outcome:
         description: 'Outcome of the notification'
         value: ${{ jobs.notify.outputs.notification_outcome }}
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+      EUREKA_CI_SLACK_BOT_TOKEN:
+        required: false
 
 permissions:
   contents: write
@@ -90,7 +95,8 @@ jobs:
       dry_run: ${{ inputs.dry_run }}
       need_pr: ${{ inputs.need_pr }}
       prerelease_mode: ${{ inputs.prerelease_mode }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   notify:
     name: Send Notifications

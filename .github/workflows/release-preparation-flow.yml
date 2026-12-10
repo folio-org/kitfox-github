@@ -329,7 +329,7 @@ jobs:
               ($branch): {
                 enabled: true,
                 need_pr: $need_pr,
-                preRelease: $prerelease,
+                pre_release: $prerelease,
                 ruleset: {
                   enabled: $need_pr
                 }
@@ -396,7 +396,8 @@ jobs:
         application.lock.json
         .github
         ${{ inputs.app_name }}.template.json
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   commit-config:
     name: Commit Config to Default Branch
@@ -413,7 +414,8 @@ jobs:
 
         Automatically added by release preparation workflow.
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   upload_results:
     name: Upload Results

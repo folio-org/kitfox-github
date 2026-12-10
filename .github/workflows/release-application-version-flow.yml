@@ -52,6 +52,11 @@ on:
       failure_reason:
         description: 'Reason for failure if any'
         value: ${{ jobs.create-release.outputs.failure_reason }}
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+      EUREKA_CI_SLACK_BOT_TOKEN:
+        required: false
 
 permissions:
   contents: write

@@ -371,7 +371,7 @@ jobs:
       - update-applications
       - collect-results
     runs-on: ubuntu-latest
-    if: always() && needs.check-applications.result == 'success' && needs.update-applications.result != 'failed' && needs.collect-results.result == 'success'
+    if: always() && needs.check-applications.result == 'success' && needs.update-applications.result != 'failure' && needs.collect-results.result == 'success'
     outputs:
       platform_version: ${{ steps.update-platform-template.outputs.platform_version }}
     steps:
@@ -534,7 +534,7 @@ jobs:
               ($branch): {
                 enabled: true,
                 need_pr: $need_pr,
-                preRelease: $prerelease,
+                pre_release: $prerelease,
                 yarn_lock_update: "on_package_change",
                 ruleset: {
                   enabled: $need_pr
@@ -609,6 +609,7 @@ jobs:
   commit-platform-config:
     name: Commit Platform Config to Default Branch
     needs: [initial-check, update-platform-config, commit-platform-changes]
+    if: needs.update-platform-config.outputs.config_updated == 'true' && needs.commit-platform-changes.result == 'success'
     permissions:
       contents: write
     uses: ./.github/workflows/commit-and-push-changes.yml

@@ -1,97 +1,66 @@
 # Dependency Refresh (Flow)
 
-**Workflow**: `kitfox-github/.github/workflows/dependency-refresh-flow.yml`
-**Type**: `workflow_call` reusable workflow (per-app worker)
-**Called by**: `platform-post-release-bump.yml` in this repository — the `dependency-refresh` matrix job that runs after `bump`.
+Per-application worker that refreshes application dependency constraints in `application.template.json` on a target
+branch after a post-release bump. A constraint is rewritten only when it no longer matches the major version of the
+dependee application on the same branch.
+Source: [dependency-refresh-flow.yml](../workflows/dependency-refresh-flow.yml).
 
-Component contract for the per-app template constraint refresh introduced in RANCHER-2983. Bumps `application.template.json` dependency constraints that no longer semver-match the dependee's current snapshot major. Closes the manual gap RANCHER-2982 documented.
+## Trigger
+
+`workflow_call` only, from the platform post-release bump orchestrator in kitfox-github
+([Platform Post-Release Bump](platform/platform-post-release-bump.md)). It runs as a per-application matrix after the
+bump phase, so every dependee's `pom.xml` already carries its new snapshot version.
 
 ## Inputs
 
-| Input | Type | Required | Notes |
-|---|---|---|---|
-| `app_name` | string | yes | Application name (e.g., `app-acquisitions`). Used for artifact names, App-token scoping, and logs. |
-| `repo` | string | yes | Target repository in `org/repo` form (e.g., `folio-org/app-acquisitions`). |
-| `target_branch` | string | no (default `snapshot`) | Branch whose `application.template.json` is refreshed. Default `snapshot` is correct for the standard post-release workflow. |
-| `dry_run` | boolean | no (default `false`) | When true, preflight + stale detection + template rewrite run, but the commit job's push is skipped. |
+| Input           | Type    | Default      | Description                                                        |
+|-----------------|---------|--------------|--------------------------------------------------------------------|
+| `app_name`      | string  | required     | Application name (`<app>`); scopes the App token and names artifacts |
+| `repo`          | string  | required     | Target repository, `<org>/<app>`; used for the commit              |
+| `target_branch` | string  | `"snapshot"` | Branch whose template is refreshed and whose dependee poms are read |
+| `dry_run`       | boolean | `false`      | Detect and rewrite, but do not push                                |
 
-## Per-App Sequence
+The result artifact `deprefresh-<app>` holds `status` (`success`, `skipped`, `failed`), `refreshed_constraints`
+(`dep`, `old`, `new` per entry), `commit_sha`, `failure_reason` and `skipped_reason`. Its name space is separate from
+the bump phase's `result-*` artifacts so the orchestrator can collect both.
 
-1. **Mint App token** — `actions/create-github-app-token@v3` scoped to `repositories: ${{ inputs.app_name }}`. Least-privilege per matrix shard.
-2. **Preflight** — confirms `<target_branch>` and `application.template.json` exist on the target repo. Fast-fails with `target_branch_missing` or `template_missing`.
-3. **Fetch template** — `gh api repos/folio-org/<app>/contents/application.template.json?ref=<target_branch>` → base64-decode → write to a working directory. Validate with `jq -e '.dependencies'`. Fails with `template_parse_failed` if the file is malformed or lacks `.dependencies`.
-4. **Detect stale constraints** — iterate `.dependencies[]`. For each entry:
-   - Skip if the constraint doesn't match `^X.Y.Z[-SNAPSHOT[.N]]` (unrecognized form; log warning).
-   - Fetch the dependee's `pom.xml` from `<target_branch>` via Contents API.
-   - Parse the dependee's `<version>` (using the same `<parent>`-aware awk as `collect-app-version`).
-   - Skip if the dependee's pom is unreadable or unparseable (log warning).
-   - **Stale test**: constraint's major ≠ dep's current major → mark stale; new constraint = `^<dep-current-major>.<dep-current-minor>.0-SNAPSHOT` (narrow-minor).
-5. **Idempotency gate** — if no entries are stale, the run resolves to `status=skipped`, `skipped_reason=no_stale_deps`, no commit.
-6. **Rewrite template** — single `jq` pass applies all stale updates. Verifies a real diff was produced (defensive check; `template_edit_no_op` otherwise).
-7. **Stage + upload artifact** — the modified `application.template.json` is uploaded as artifact `${app_name}-dependency-refresh-files`.
-8. **Commit & push** — `commit-and-push-changes.yml@master` is called with `branch: <target_branch>`, `use_github_app: true`. The commit message lists each refreshed entry in the form `<dep>: <old> → <new>`.
-9. **Result artifact** — `<app_name>-deprefresh.json` (artifact name `deprefresh-<app_name>`) emitted for orchestrator aggregation.
+## Secrets and variables
 
-## Result Artifact
+| Name                      | Kind   | Required | Purpose                       |
+|---------------------------|--------|----------|-------------------------------|
+| `EUREKA_CI_APP_KEY`       | secret | yes      | GitHub App private key        |
+| `EUREKA_CI_APP_CLIENT_ID` | var    | yes      | GitHub App client id          |
 
-`deprefresh-<app_name>`:
+The secret is declared under `on.workflow_call.secrets` as optional, but the token step fails without it. The
+orchestrator passes it explicitly; the variable resolves in kitfox-github.
 
-```json
-{
-  "application": "app-bulk-edit",
-  "phase": "deprefresh",
-  "status": "success | skipped | failed",
-  "target_branch": "snapshot",
-  "refreshed_count": 1,
-  "refreshed_constraints": [
-    { "dep": "app-fqm", "old": "^1.2.0-SNAPSHOT", "new": "^2.1.0-SNAPSHOT" }
-  ],
-  "commit_sha": "abc1234",
-  "failure_reason": "",
-  "skipped_reason": "",
-  "dry_run": false
-}
-```
+## Permissions and tokens
 
-Uploaded with `actions/upload-artifact@v4` and name `deprefresh-<app_name>`. The orchestrator's `collect-results` job downloads with `pattern: "deprefresh-*"`, `merge-multiple: true`. The artifact name space is intentionally distinct from the bump phase's `result-*` artifacts so both can coexist in `collect-results`.
+Workflow permissions: `contents: write`. The prepare job mints a GitHub App token
+(`vars.EUREKA_CI_APP_CLIENT_ID`, `secrets.EUREKA_CI_APP_KEY`) scoped to the single repository `<app>`, without
+`permission-*` inputs, and uses it for preflight, template and dependee reads. The commit goes through
+[commit-and-push-changes.yml](commit-and-push-changes.md) with `use_github_app: true` regardless of the repository,
+which mints its own token with `permission-contents: write`. Commits are authored by `eureka-ci[bot]`, which must be a
+bypass actor of the target branch ruleset.
 
-## Refresh Policy
+## Design notes
 
-**Stale-only**. A constraint is touched only when its major no longer semver-matches the dependee's current snapshot major. Constraints that still match (within-major bumps to the dependee, or no change at all) are left untouched.
+- Only dependencies named `app-*` with a caret constraint of the form `^<major>.<minor>.<patch>[-SNAPSHOT[.<n>]]` are
+  considered; anything else is left untouched with a warning.
+- Stale means the constraint's major differs from the dependee's current major. The new constraint is
+  `^<dep-major>.<dep-minor>.0-SNAPSHOT`, so a rerun does nothing until the dependee crosses a major again.
+- A dependee whose `pom.xml` cannot be read or parsed is skipped with a warning, not failed.
+- No stale entries resolves to `skipped` with reason `no_stale_deps` and no commit.
+- Preflight, template fetch and dependee reads address `folio-org/<app>` directly; `repo` is used only for the
+  commit.
+- Only `application.template.json` is edited; `<app>.template.json`, module and UI module versions are out of scope.
 
-The new constraint uses **narrow-minor form**: `^<dep-current-major>.<dep-current-minor>.0-SNAPSHOT`. The `^` carat semver covers all of the dependee's current minor lineage and onwards within the same major, so re-running won't trigger another refresh until the dependee crosses major again.
+Failure reasons: `target_branch_missing`, `template_missing`, `template_parse_failed`, `dep_version_read_failed`,
+`template_edit_no_op`, `commit_failed`.
 
-## Failure Reason Codes
+## Related
 
-| Reason | Meaning | Remediation |
-|---|---|---|
-| `target_branch_missing` | `<target_branch>` doesn't exist on the target repo. | Confirm the post-release bump phase ran for this app, or drop the app from scope. |
-| `template_missing` | `application.template.json` doesn't exist on `<target_branch>`. | Investigate the repo's state — every FOLIO app should carry this file. |
-| `template_parse_failed` | The fetched `application.template.json` isn't valid JSON or lacks `.dependencies`. | Inspect the file on the target branch. |
-| `dep_version_read_failed` | The detect-stale step failed entirely. Likely a token scope or rate-limit issue. | Check the step logs for the per-dep warnings. |
-| `template_edit_no_op` | The `jq` rewrite produced no diff despite stale entries being detected. Defensive — shouldn't normally trigger. | Inspect the template structure; possible non-standard formatting. |
-| `commit_failed` | `commit-and-push-changes.yml` failed to push. | Check the push step logs; verify the App is in the target branch's ruleset `bypass_actors`. |
-
-## Skipped Reason Codes
-
-| Reason | Meaning |
-|---|---|
-| `no_stale_deps` | Every dependency constraint already semver-matches the dependee's current major. No commit needed. |
-
-## Authentication
-
-- One GitHub App token is minted **per matrix shard**, scoped to a single target repository via `repositories: ${{ inputs.app_name }}`. Token leak in one shard's logs cannot compromise other repos.
-- Auth requires `vars.EUREKA_CI_APP_CLIENT_ID` and `secrets.EUREKA_CI_APP_KEY` in the repository the workflow runs in.
-- For the push to succeed, the App identity must be in the target branch ruleset's `bypass_actors` (already configured by every app's `update-config.yml`).
-
-## Out-of-Scope Behavior
-
-- **Does not touch `<app_name>.template.json`** — only `application.template.json`. The two files coexist in each repo but the former is not maintained in lockstep; editing it creates noise.
-- **Does not refresh module/UI module versions** — those are handled by `application-update-flow.yml` on a different cadence.
-- **Does not narrow constraints that still semver-match** — locked stale-only policy. If a dependee bumped within-major (e.g., 2.1.0 → 2.2.0), a `^2.1.0-SNAPSHOT` or `^2.0.0-SNAPSHOT` constraint stays untouched.
-
-## Related Workflows
-
-- `post-release-bump-flow.yml` — the bump phase that runs immediately before this flow in the orchestrator. See [`post-release-bump-flow.md`](post-release-bump-flow.md).
-- `commit-and-push-changes.yml` — reused for the commit step; see [`commit-and-push-changes.md`](commit-and-push-changes.md).
-- `collect-app-version` action — the same `gh api + awk` read pattern is used inline here for each dependee; see [`actions/collect-app-version/README.md`](../actions/collect-app-version/README.md).
+- [Post-Release Bump (Flow)](post-release-bump-flow.md)
+- [Platform Post-Release Bump](platform/platform-post-release-bump.md)
+- [Commit and Push Changes](commit-and-push-changes.md)
+- [Collect Application Version action](../actions/collect-app-version/README.md)

@@ -62,7 +62,7 @@ branches:
       name: "<branch_name>"
       description: "<branch_description>"
       need_pr: <need_pr>
-      preRelease: "<prerelease_mode>"
+      pre_release: "<prerelease_mode>"
       yarn_lock_update: "on_package_change"
       ruleset:
         enabled: <need_pr>

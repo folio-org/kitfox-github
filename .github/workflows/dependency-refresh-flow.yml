@@ -295,7 +295,8 @@ jobs:
 
         Refs: RANCHER-2983
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
 
   upload_results:
     name: Upload Results

@@ -212,6 +212,19 @@ on:
       notification_outcome:
         description: 'Outcome of the notification'
         value: ${{ jobs.notify.outputs.notification_outcome }}
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
+      EUREKA_HEADER_KEY:
+        required: false
+      EUREKA_HEADER_VALUE:
+        required: false
+      EUREKA_REGISTRY_S3_ACCESS_KEY_ID:
+        required: false
+      EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY:
+        required: false
+      EUREKA_CI_SLACK_BOT_TOKEN:
+        required: false
 
 permissions:
   contents: write
@@ -244,7 +257,12 @@ jobs:
       skip_dependency_validation: ${{ inputs.skip_dependency_validation }}
       publish: ${{ inputs.publish }}
       build_number: ${{ inputs.build_number }}
-    secrets: inherit
+    secrets:
+      EUREKA_CI_APP_KEY: ${{ secrets.EUREKA_CI_APP_KEY }}
+      EUREKA_HEADER_KEY: ${{ secrets.EUREKA_HEADER_KEY }}
+      EUREKA_HEADER_VALUE: ${{ secrets.EUREKA_HEADER_VALUE }}
+      EUREKA_REGISTRY_S3_ACCESS_KEY_ID: ${{ secrets.EUREKA_REGISTRY_S3_ACCESS_KEY_ID }}
+      EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY: ${{ secrets.EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY }}
 
   notify:
     name: Send Notifications
