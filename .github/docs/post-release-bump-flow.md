@@ -2,7 +2,7 @@
 
 **Workflow**: `kitfox-github/.github/workflows/post-release-bump-flow.yml`
 **Type**: `workflow_call` reusable workflow (per-app worker)
-**Called by**: `platform-lsp/.github/workflows/post-release-bump-orchestrator.yml` (operator runbook: [post-release-bump-orchestrator.md](https://github.com/folio-org/platform-lsp/blob/master/.github/docs/post-release-bump-orchestrator.md))
+**Called by**: `platform-post-release-bump.yml` in this repository (operator runbook: [platform-post-release-bump.md](platform/platform-post-release-bump.md))
 
 This document covers the per-app component contract: inputs, the bump sequence, failure semantics, and the result artifact shape. For operator-facing run procedure, see the orchestrator doc.
 
@@ -55,7 +55,7 @@ Uploaded with `actions/upload-artifact@v4` and name `result-<app_name>`. The orc
 
 | Reason | Meaning | Remediation |
 |---|---|---|
-| `release_branch_missing` | The release branch does not exist on the target repo. | Confirm `release-preparation-orchestrator.yml` ran for this app, or drop the app from scope. |
+| `release_branch_missing` | The release branch does not exist on the target repo. | Confirm `platform-release-preparation.yml` ran for this app, or drop the app from scope. |
 | `snapshot_branch_missing` | The `snapshot` branch does not exist on the target repo. | Investigate the repo state — every Eureka-CI app should have a `snapshot` branch. |
 | `pom_release_read_failed` | The `collect-app-version` action failed reading the release branch's `pom.xml`. Action's `error_category` (`POM_NOT_FOUND` or `INVALID_VERSION_FORMAT`) is surfaced in the step logs. | Inspect the pom on the release branch; check the App token has read access. |
 | `pom_invalid_release_version` | Release-branch version carries `-SNAPSHOT`. Release branches must hold a clean `X.Y.Z` version. | Investigate the release-prep run for that app before retrying. |
@@ -79,5 +79,5 @@ Uploaded with `actions/upload-artifact@v4` and name `result-<app_name>`. The orc
 
 - `commit-and-push-changes.yml` — reused for the commit step; see [`commit-and-push-changes.md`](commit-and-push-changes.md).
 - `dependency-refresh-flow.yml` — the dep-refresh phase that follows this flow in the orchestrator. Refreshes `application.template.json` constraints when a dependee crossed a major boundary during the bump. See [`dependency-refresh-flow.md`](dependency-refresh-flow.md).
-- `release-preparation-flow.yml` — the per-app worker for release branch creation, called by `release-preparation-orchestrator.yml`. This flow runs *after* release-preparation completes.
+- `release-preparation-flow.yml` — the per-app worker for release branch creation, called by `platform-release-preparation.yml`. This flow runs *after* release-preparation completes.
 - `application-update-flow.yml` — the per-app worker for routine snapshot module-version updates. Different concern: it bumps module versions in `application.template.json`, not the project version in `pom.xml`.

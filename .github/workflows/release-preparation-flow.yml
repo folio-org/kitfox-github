@@ -44,6 +44,9 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
     outputs:
       app_name:
         description: 'Application name (passed through from input)'

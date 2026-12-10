@@ -21,6 +21,9 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      EUREKA_CI_APP_KEY:
+        required: false
 
 permissions:
   contents: write
