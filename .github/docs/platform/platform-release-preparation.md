@@ -365,7 +365,7 @@ Branch and commit links in the notification and the workflow summary point to `f
 
 The orchestrator leaves every `eureka-components` entry as `^VERSION_<previous>` — a placeholder, not a constraint. Component versions for a new release are not known at preparation time, so a human fills them in.
 
-The branch is added to `update-config.yml` with `enabled: true`, so the hourly `release-scan.yml` in `platform-lsp` (which calls [`platform-release-scan.yml`](platform-release-scan.md)) picks it up on the next tick. The same commit carries `ruleset.enabled` set to the branch's `need_pr` value, and because the commit touches `update-config.yml` on `master` it also dispatches `branch-ruleset-automation.yml`, which provisions the branch's ruleset. Until the placeholders are replaced, [`platform-release-update-flow.yml`](platform-release-update-flow.md) finds them, warns, and skips the branch:
+The branch is added to `update-config.yml` with `enabled: true`, so the hourly [`release-scan.yml`](platform-release-scan.md) in `platform-lsp` picks it up on the next tick. The same commit carries `ruleset.enabled` set to the branch's `need_pr` value, and because the commit touches `update-config.yml` on `master` it also dispatches `branch-ruleset-automation.yml`, which provisions the branch's ruleset. Until the placeholders are replaced, [`platform-release-update-flow.yml`](platform-release-update-flow.md) finds them, warns, and skips the branch:
 
 ```
 ::warning::Descriptor template still holds unresolved placeholders, skipping update:

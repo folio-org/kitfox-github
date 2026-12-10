@@ -4,7 +4,7 @@
 
 The Platform Release Update Flow ([`platform-release-update-flow.yml`](../../workflows/platform-release-update-flow.yml)) is the execution engine that performs the actual work of updating platform descriptors and UI dependencies. It orchestrates multi-stage updates, generates diff reports, commits changes, and manages pull requests.
 
-It lives in kitfox-github and is called by [`platform-release-update.yml`](platform-release-update.md). It runs in the context of the calling repository (platform-lsp): it checks out and pushes to platform-lsp with the platform-lsp `github.token`, so commits and pull requests are made by `github-actions[bot]`.
+It lives in kitfox-github and is called by [`platform-release-update.yml`](platform-release-update.md). It runs in the context of the calling repository (platform-lsp): it checks out and pushes to platform-lsp with the platform-lsp `github.token`. Commits are authored by `eureka-ci[bot]`, pull requests are opened by `github-actions[bot]`.
 
 Since RANCHER-3069 it serves **both** cadences — the release branches and `snapshot`. There is no separate implementation for snapshot; every branch is an entry in platform-lsp's [`.github/update-config.yml`](https://github.com/folio-org/platform-lsp/blob/master/.github/update-config.yml) and the differences are inputs, not code paths.
 
@@ -282,7 +282,7 @@ The flow takes no GitHub App key. It uses `github.token` of the calling run.
 - Downloads the combined artifact (descriptor + package.json + yarn.lock) from `generate-reports`, or the lock-only artifact from `update-stripes-components` when the descriptor did not change
 - Creates commit with detailed message including update count (`Update platform to <version>.` when the descriptor or `package.json` changed, `Update yarn.lock.` for a lock-only commit)
 - Pushes to update branch (creates branch if needed)
-- Calls kitfox-github [`commit-and-push-changes.yml`](../commit-and-push-changes.md) with `use_github_app` set only when `repo` differs from the calling repository. For platform-lsp it is `false`: the push uses `github.token` and the commit author is `github-actions[bot]`
+- Calls kitfox-github [`commit-and-push-changes.yml`](../commit-and-push-changes.md) with `use_github_app` set only when `repo` differs from the calling repository. For platform-lsp it is `false`: the push uses `github.token` and the commit author is `eureka-ci[bot]`
 - Job permissions: `contents: write`
 - With `need_pr`, a push rejected because the update PR entered the merge queue after `determine-source-branch`
   ran ends the job successfully with `merge_queue_locked=true` instead of failing it

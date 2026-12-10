@@ -62,7 +62,8 @@ This workflow implements the core update flow for FOLIO applications. It coordin
 
 - **Called from the application repository** (`update-scheduler.yml`, `feature-build.yml` through
   `application-update.yml`): `use_github_app` is `false`. Commits, pushes, the release PR and its labels use
-  `GITHUB_TOKEN` of that repository with the permissions above, and the commits are authored by `github-actions[bot]`.
+  `GITHUB_TOKEN` of that repository with the permissions above. The commits are authored by `eureka-ci[bot]`, the PR is
+  opened by `github-actions[bot]`.
   Team reviewers cannot be requested with `GITHUB_TOKEN` (it has no organization members access); they are reported
   in `failed_reviewers` and the update continues.
 - **Dispatched in kitfox-github for another repository** (`application-update.yml` via `workflow_dispatch`):

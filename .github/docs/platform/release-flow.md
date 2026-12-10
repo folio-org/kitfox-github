@@ -149,7 +149,7 @@ The Release Flow produces final consumable artifacts for FOLIO releases by:
 - **Component Monitoring**: Automated scanning for new eureka-component and application versions
 - **Version Comparison**: Analysis of current vs. available versions
 - **Update Coordination**: Pull request creation for platform updates
-- **Implementation**: platform-lsp `release-scan.yml` (hourly) calls kitfox-github [`platform-release-scan.yml`](./platform-release-scan.md)
+- **Implementation**: platform-lsp [`release-scan.yml`](./platform-release-scan.md) (hourly) calls kitfox-github `platform-release-update.yml` for each configured branch
 
 ##### Platform PR Update Flow
 **Trigger**: Platform descriptor changes. The webhook listener dispatches kitfox-github [`platform-release-pr-check.yml`](./platform-release-pr-check.md) for platform-lsp pull requests.

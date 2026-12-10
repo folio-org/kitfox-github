@@ -138,7 +138,7 @@ Mints an App token with `contents: write` on platform-lsp; this is the only writ
 
 ### platform-lsp Repository File
 [`.github/update-config.yml`](https://github.com/folio-org/platform-lsp/blob/master/.github/update-config.yml)
-on platform-lsp `master`, the same file `platform-release-scan.yml` and `platform-release-pr-check.yml` read:
+on platform-lsp `master`, the same file the platform-lsp `release-scan.yml` and `platform-release-pr-check.yml` read:
 
 ```yaml
 update_config:

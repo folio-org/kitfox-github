@@ -202,8 +202,7 @@ The CI for [`folio-org/platform-lsp`](https://github.com/folio-org/platform-lsp)
 
 | Workflow | Trigger | Runs in | Documentation |
 |----------|---------|---------|---------------|
-| [`platform-release-scan.yml`](workflows/platform-release-scan.yml) | `workflow_call` from platform-lsp `release-scan.yml` (hourly cron and manual dispatch) | platform-lsp | [Release Scan](docs/platform/platform-release-scan.md) |
-| [`platform-release-update.yml`](workflows/platform-release-update.yml) | `workflow_call` from `platform-release-scan.yml`, one call per configured branch | platform-lsp | [Release Update](docs/platform/platform-release-update.md) |
+| [`platform-release-update.yml`](workflows/platform-release-update.yml) | `workflow_call` from the platform-lsp `release-scan.yml` branch matrix (hourly cron and manual dispatch), one call per configured branch | platform-lsp | [Release Scan](docs/platform/platform-release-scan.md), [Release Update](docs/platform/platform-release-update.md) |
 | [`platform-release-update-flow.yml`](workflows/platform-release-update-flow.yml) | `workflow_call` from `platform-release-update.yml` | platform-lsp | [Release Update Flow](docs/platform/platform-release-update-flow.md) |
 | [`platform-release-pr-check.yml`](workflows/platform-release-pr-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `pull_request`, `check_suite` and `check_run` events | kitfox-github | [Release PR Check](docs/platform/platform-release-pr-check.md) |
 | [`platform-merge-queue-check.yml`](workflows/platform-merge-queue-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `merge_group` events | kitfox-github | [Merge Queue Check](docs/platform/platform-merge-queue-check.md) |
@@ -214,7 +213,7 @@ The CI for [`folio-org/platform-lsp`](https://github.com/folio-org/platform-lsp)
 | [`platform-toggle-app-workflow.yml`](workflows/platform-toggle-app-workflow.yml) | Manual `workflow_dispatch` | kitfox-github | [Toggle App Workflow](docs/platform/platform-toggle-app-workflow.md) |
 
 **Access model**:
-- The release scan chain runs in platform-lsp context with its `github.token`. Commits and pull requests are made by `github-actions[bot]`. platform-lsp holds no GitHub App key.
+- The release scan chain runs in platform-lsp context with its `github.token`. Commits are authored by `eureka-ci[bot]`, pull requests are opened by `github-actions[bot]`. platform-lsp holds no GitHub App key.
 - The webhook-dispatched workflows check out `folio-org/platform-lsp` explicitly. Each job mints its own Eureka CI App token, scoped to the `platform-lsp` repository and to the permissions that job needs (for example `checks: write` for check runs, `contents: write` for branch cleanup).
 - The Stripes build in `platform-release-pr-check.yml` and `platform-merge-queue-check.yml` runs in a job with `permissions: {}` and no secrets.
 - The check run name stays `eureka-ci/release-platform-validation`, published as the Eureka CI App.
