@@ -7,10 +7,12 @@ in platform-lsp; everything it calls lives in kitfox-github.
 
 ## Trigger
 
-- `schedule`: hourly, in platform-lsp.
-- `workflow_dispatch`: manual run in platform-lsp, with an optional dry run.
+- `workflow_dispatch`: started by the [Platform Update Router](platform-update-router.md) when a component or an
+  application has a new version, or manually, with an optional dry run.
+- `schedule`: daily, in platform-lsp, for anything the router missed.
 
-Scheduled runs share one concurrency group, manual runs are grouped by ref; a running scan is never cancelled.
+All runs share one concurrency group: one scan runs, at most one waits, and a running scan is never cancelled. The run
+name shows `[triggered]` for the router and `[manual]` for a person.
 
 ## Inputs
 

@@ -140,10 +140,10 @@ on:
         value: ${{ jobs.update-application.outputs.app_descriptor_file_name }}
       error_category:
         description: 'Error category from execution result (NONE, INFRASTRUCTURE, MODULE_NOT_FOUND, etc.)'
-        value: ${{ jobs.update-application.outputs.error_category }}
+        value: ${{ jobs.prepare-context.outputs.error_category || jobs.update-application.outputs.error_category }}
       is_infrastructure_error:
         description: 'Whether the error is infrastructure-related (true/false)'
-        value: ${{ jobs.update-application.outputs.is_infrastructure_error }}
+        value: ${{ jobs.prepare-context.outputs.is_infrastructure_error || jobs.update-application.outputs.is_infrastructure_error }}
       dependency_validation_bypassed:
         description: 'Whether dependency validation failure was bypassed'
         value: ${{ jobs.verify-application.outputs.dependency_validation_bypassed }}
@@ -182,17 +182,19 @@ jobs:
     name: Prepare Update Context
     runs-on: ubuntu-latest
     outputs:
-      target_branch: ${{ steps.determine.outputs.target_branch }}
-      need_pr: ${{ steps.determine.outputs.need_pr }}
-      base_branch: ${{ steps.determine.outputs.base_branch }}
-      update_branch_exists: ${{ steps.determine.outputs.update_branch_exists }}
+      target_branch: ${{ steps.check-pr.outputs.target_branch }}
+      need_pr: ${{ steps.check-pr.outputs.need_pr }}
+      base_branch: ${{ steps.check-pr.outputs.base_branch }}
+      update_branch_exists: ${{ steps.check-pr.outputs.update_branch_exists }}
       pr_exists: ${{ steps.check-pr.outputs.pr_exists }}
       pr_number: ${{ steps.check-pr.outputs.pr_number }}
       pr_url: ${{ steps.check-pr.outputs.pr_url }}
-      failure_reason: ${{ steps.validate-state.outputs.failure_reason }}
+      failure_reason: ${{ steps.check-pr.outputs.failure_reason || steps.validate-state.outputs.failure_reason }}
+      error_category: ${{ steps.check-pr.outputs.error_category }}
+      is_infrastructure_error: ${{ steps.check-pr.outputs.is_infrastructure_error }}
     steps:
-      - name: Determine target branch
-        id: determine
+      - name: Determine Target Branch and PR
+        id: check-pr
         env:
           REPO: ${{ inputs.repo }}
           BASE_BRANCH: ${{ inputs.branch }}
@@ -202,73 +204,69 @@ jobs:
         run: |
           set -eo pipefail
 
-          normalize_bool() {
-            local value="${1,,}"
-            [[ "$value" == "true" || "$value" == "1" || "$value" == "yes" ]] && echo "true" || echo "false"
+          gh_api_retry() {
+            local attempt out delays=(5 15 30)
+            for attempt in 0 1 2 3; do
+              if out=$(gh api "$@"); then
+                printf '%s' "$out"
+                return 0
+              fi
+              (( attempt < 3 )) || return 1
+              echo "::warning::GitHub API request failed, retrying in ${delays[attempt]}s" >&2
+              sleep "${delays[attempt]}"
+            done
           }
 
-          need_pr=$(normalize_bool "$NEED_PR_INPUT")
-          update_branch="${UPDATE_BRANCH}"
-          base_branch="${BASE_BRANCH}"
-          target_branch="$base_branch"
-          update_branch_exists="false"
+          api_failure() {
+            echo "::error::$1"
+            {
+              echo "is_infrastructure_error=true"
+              echo "error_category=INFRASTRUCTURE"
+              echo "failure_reason=$1"
+            } >> "$GITHUB_OUTPUT"
+            exit 1
+          }
 
-          if [[ "$need_pr" == "true" && -n "$update_branch" ]]; then
-            if gh api "repos/$REPO/branches/$update_branch" >/dev/null 2>&1; then
-              echo "::notice::Update branch exists: $update_branch"
-              target_branch="$update_branch"
+          need_pr="false"
+          case "${NEED_PR_INPUT,,}" in true|1|yes) [[ -z "$UPDATE_BRANCH" ]] || need_pr="true" ;; esac
+          target_branch="$BASE_BRANCH"
+          update_branch_exists="false"
+          pr='{}'
+
+          if [[ "$need_pr" == "true" ]]; then
+            refs=$(gh_api_retry "repos/$REPO/git/matching-refs/heads/$UPDATE_BRANCH") \
+              || api_failure "GitHub API did not respond while checking the branch $UPDATE_BRANCH"
+
+            if jq -e --arg ref "refs/heads/$UPDATE_BRANCH" 'any(.[]; .ref == $ref)' <<<"$refs" >/dev/null; then
+              echo "::notice::Update branch exists: $UPDATE_BRANCH"
+              target_branch="$UPDATE_BRANCH"
               update_branch_exists="true"
+
+              prs=$(gh_api_retry -X GET "repos/$REPO/pulls" -f state=open -f base="$BASE_BRANCH" -f head="${REPO%%/*}:$UPDATE_BRANCH") \
+                || api_failure "GitHub API did not respond while looking for the PR of $UPDATE_BRANCH"
+              pr=$(jq -c '.[0] // {}' <<<"$prs")
             else
-              echo "::notice::Update branch $update_branch not found, will operate on $base_branch and create branch on commit"
+              echo "::notice::Update branch $UPDATE_BRANCH not found, will operate on $BASE_BRANCH and create branch on commit"
             fi
-          else
-            need_pr="false"
-            update_branch=""
           fi
+
+          pr_number=$(jq -r '.number // ""' <<<"$pr")
+          pr_url=$(jq -r '.html_url // ""' <<<"$pr")
+          [[ -z "$pr_number" ]] || echo "::notice::Found existing PR #$pr_number: $pr_url"
 
           {
             echo "target_branch=$target_branch"
             echo "need_pr=$need_pr"
-            echo "base_branch=$base_branch"
+            echo "base_branch=$BASE_BRANCH"
             echo "update_branch_exists=$update_branch_exists"
+            echo "pr_exists=$([[ -n "$pr_number" ]] && echo true || echo false)"
+            echo "pr_number=$pr_number"
+            echo "pr_url=$pr_url"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Check for existing PR
-        id: check-pr
-        if: steps.determine.outputs.need_pr == 'true' && steps.determine.outputs.update_branch_exists == 'true'
-        env:
-          REPO: ${{ inputs.repo }}
-          BASE_BRANCH: ${{ inputs.branch }}
-          HEAD_BRANCH: ${{ inputs.update_branch }}
-        run: |
-          set -eo pipefail
-
-          echo "::notice::Checking for existing PR from $HEAD_BRANCH to $BASE_BRANCH"
-
-          pr_json=$(gh pr list \
-            --repo "$REPO" \
-            --base "$BASE_BRANCH" \
-            --head "$HEAD_BRANCH" \
-            --json number,url \
-            --jq '.[0]' || echo '{}')
-
-          if [ "$pr_json" != "{}" ] && [ -n "$pr_json" ] && [ "$(echo "$pr_json" | jq -r '.url // ""')" != "" ]; then
-            pr_number=$(echo "$pr_json" | jq -r '.number // ""')
-            pr_url=$(echo "$pr_json" | jq -r '.url // ""')
-            echo "::notice::Found existing PR #$pr_number: $pr_url"
-            echo "pr_exists=true" >> "$GITHUB_OUTPUT"
-            echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
-            echo "pr_url=$pr_url" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No existing PR found"
-            echo "pr_exists=false" >> "$GITHUB_OUTPUT"
-            echo "pr_number=" >> "$GITHUB_OUTPUT"
-            echo "pr_url=" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Validate Branch/PR State
         id: validate-state
-        if: steps.determine.outputs.need_pr == 'true' && steps.determine.outputs.update_branch_exists == 'true'
+        if: steps.check-pr.outputs.need_pr == 'true' && steps.check-pr.outputs.update_branch_exists == 'true'
         env:
           PR_EXISTS: ${{ steps.check-pr.outputs.pr_exists }}
           UPDATE_BRANCH: ${{ inputs.update_branch }}
@@ -389,19 +387,23 @@ jobs:
           [[ "$IS_SNAPSHOT" == "true" ]] && suffix="-SNAPSHOT"
           new_version="${MAJOR}.${MINOR}.$((PATCH + 1))${suffix}"
 
-          echo "::group::Updating pom.xml version"
-          if ! mvn -B -ntp -q versions:set -DnewVersion="$new_version" -DgenerateBackupPoms=false; then
-            echo "::endgroup::"
-            echo "::error::Maven versions:set failed (classified as INFRASTRUCTURE)"
+          if ! awk -v new="$new_version" '
+            /<parent>/ { in_parent = 1 }
+            !in_parent && !done && sub(/<version>[^<]+<\/version>/, "<version>" new "</version>") { done = 1 }
+            /<\/parent>/ { in_parent = 0 }
+            { print }
+            END { exit !done }
+          ' pom.xml > pom.xml.new; then
+            echo "::error::Could not set the project <version> in pom.xml"
             {
-              echo "is_infrastructure_error=true"
-              echo "error_category=INFRASTRUCTURE"
-              echo "failure_reason=Maven versions:set failed during version bump"
+              echo "is_infrastructure_error=false"
+              echo "error_category=INVALID_VERSION_FORMAT"
+              echo "failure_reason=Could not set the project version in pom.xml"
               echo "bumped=false"
             } >> "$GITHUB_OUTPUT"
             exit 1
           fi
-          echo "::endgroup::"
+          mv pom.xml.new pom.xml
 
           echo "::notice::Version bumped: $CURRENT_VERSION -> $new_version"
           {

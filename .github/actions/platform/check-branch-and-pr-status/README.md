@@ -145,7 +145,8 @@ jobs:
 ## Error Handling
 
 The action uses `set -euo pipefail` for strict error handling:
-- If the GitHub API call fails unexpectedly, the action will fail
+- If the GitHub API does not respond when the branch or the PR is checked, the action retries and then fails. It never
+  treats a failed request as a missing branch or PR
 - If `gh` CLI is not available, the action will fail
 - If `jq` is not available, the action will fail
 - API rate limit errors will cause the action to fail

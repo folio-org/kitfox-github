@@ -55,7 +55,7 @@ Everything uses the caller's `github.token`; checkouts set `persist-credentials:
 - The template on the branch being updated is the only resolution input; a missing template fails the run. The
   release channel is `preRelease` on each template entry, so the branch-level `pre_release` is validated and unused.
 - A template that still carries release-preparation placeholders is skipped quietly (`valid=false`, exit 0) instead
-  of failing every hour. A branch without `platform-descriptor.json` gets one built from the template.
+  of failing on every scan. A branch without `platform-descriptor.json` gets one built from the template.
 - While an update PR is open, the version is calculated from the release branch's descriptor, so repeated scans
   do not keep incrementing it. A `package.json`-only change bumps the platform version like a descriptor change.
 - The PR cadence is validated by [Platform Release PR Check](platform-release-pr-check.md); the direct-commit cadence

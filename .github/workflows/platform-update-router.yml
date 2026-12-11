@@ -1,0 +1,183 @@
+name: Platform Update Router
+
+run-name: >-
+  Platform router • ${{ inputs.source_repository }} • run ${{ inputs.run_id }}${{ inputs.dry_run && ' [dry run]' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repository:
+        description: 'Repository the run belongs to: a component, or kitfox-github for a published application'
+        required: true
+        type: string
+      run_id:
+        description: 'ID of the component build run or of the Post-Update Flow run'
+        required: true
+        type: string
+      dry_run:
+        description: 'Report the matched platform branches without starting their update'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  route:
+    name: Find Platform Branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      branches: ${{ steps.match.outputs.branches }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OWNER: folio-org
+      SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: Validate Inputs
+        run: |
+          if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::source_repository must be a repository name without the owner"
+            exit 1
+          fi
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::run_id must be a number"
+            exit 1
+          fi
+
+      - name: Resolve New Version
+        id: source
+        run: |
+          set -eo pipefail
+
+          repo="$OWNER/$SOURCE_REPOSITORY"
+          run=$(gh api "repos/$repo/actions/runs/$RUN_ID")
+          url=$(jq -r '.html_url' <<<"$run")
+
+          skip() {
+            echo "::notice::$repo run $RUN_ID: $1, no platform update"
+            printf '### Platform update\n\n[%s run %s](%s): %s. The platform is not updated.\n' \
+              "$SOURCE_REPOSITORY" "$RUN_ID" "$url" "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          [[ "$(jq -r '.conclusion' <<<"$run")" == "success" ]] || skip "the run did not succeed"
+          [[ "$(jq -r '.event' <<<"$run")" != pull_request* ]] || skip "the run belongs to a pull request"
+          [[ "$(jq -r '.head_repository.full_name' <<<"$run")" == "$repo" ]] || skip "the run was started from a fork"
+
+          if [[ "$repo" == "$GITHUB_REPOSITORY" ]]; then
+            [[ "$(jq -r '.path' <<<"$run")" == ".github/workflows/post-update-flow.yml" ]] || skip "the run is not a Post-Update Flow"
+            published=$(gh api --paginate "repos/$repo/actions/runs/$RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Publish to FAR" and .conclusion == "success") | .id')
+            [[ -n "$published" ]] || skip "nothing was published to FAR"
+
+            title=$(jq -r '.display_title' <<<"$run")
+            [[ "$title" =~ app-[a-z0-9-]+ ]] || { echo "::error::No application name in the run title: $title"; exit 1; }
+            name="${BASH_REMATCH[0]}"
+            channel=any
+          else
+            name="$SOURCE_REPOSITORY"
+            ref=$(jq -r '.head_branch // ""' <<<"$run")
+            if [[ "$ref" =~ ^v[0-9] ]]; then channel=release; else channel=prerelease; fi
+          fi
+
+          {
+            echo "name=$name"
+            echo "channel=$channel"
+            echo "url=$url"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Match Platform Branches
+        id: match
+        if: steps.source.outputs.name != ''
+        env:
+          PLATFORM_REPO: folio-org/platform-lsp
+          NAME: ${{ steps.source.outputs.name }}
+          CHANNEL: ${{ steps.source.outputs.channel }}
+          RUN_URL: ${{ steps.source.outputs.url }}
+        run: |
+          set -eo pipefail
+
+          config=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$PLATFORM_REPO/contents/.github/update-config.yml" | yq -o=json -I=0 '.' -)
+          enabled=$(jq -r 'select((.update_config.enabled | tostring) == "true")
+            | .branches[]? | objects | to_entries[]
+            | select((.value.enabled | tostring) == "true") | .key' <<<"$config")
+
+          matched=()
+          while IFS= read -r branch; do
+            [[ -n "$branch" ]] || continue
+            if ! template=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/$PLATFORM_REPO/contents/platform-descriptor.template.json?ref=$branch"); then
+              echo "::warning::$branch: cannot read platform-descriptor.template.json, skipped"
+              continue
+            fi
+            if jq -e --arg name "$NAME" --arg channel "$CHANNEL" '
+                [(."eureka-components" // [])[], ((.applications // {})[] | .[]?)]
+                | any(.name == $name and ((.preRelease // "true" | tostring)
+                    | if $channel == "release" then . != "only"
+                      elif $channel == "prerelease" then . != "false"
+                      else true end))' <<<"$template" >/dev/null; then
+              matched+=("$branch")
+            fi
+          done <<<"$enabled"
+
+          branches=$(IFS=,; echo "${matched[*]}")
+          echo "branches=$branches" >> "$GITHUB_OUTPUT"
+          echo "::notice::$NAME: ${branches:-no platform branch}"
+          {
+            echo "### Platform update"
+            echo
+            echo "| Name | Run | Platform branches |"
+            echo "|---|---|---|"
+            echo "| $NAME | [$RUN_ID]($RUN_URL) | ${branches:-none} |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch:
+    name: Start Platform Update
+    needs: route
+    if: needs.route.outputs.branches != '' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Generate App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.EUREKA_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.EUREKA_CI_APP_KEY }}
+          owner: folio-org
+          repositories: platform-lsp
+          permission-actions: write
+
+      - name: Start Release Scan
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -eo pipefail
+
+          workflow="repos/folio-org/platform-lsp/actions/workflows/release-scan.yml"
+
+          skip() {
+            echo "::notice::Platform update not started: $1"
+            echo "Not started: $1." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          state=$(gh api "$workflow" --jq '.state')
+          [[ "$state" == "active" ]] || skip "the release scan is $state"
+
+          since=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+          for status in pending queued; do
+            waiting=$(gh api -X GET "$workflow/runs" -f status="$status" -f created=">=$since" -F per_page=1 --jq '.total_count')
+            [[ "$waiting" == "0" ]] || skip "a release scan that has not started yet will pick up this version"
+          done
+
+          gh api -X POST "$workflow/dispatches" -f ref=master
+          echo "::notice::Platform update started"
+          echo "Release scan started." >> "$GITHUB_STEP_SUMMARY"

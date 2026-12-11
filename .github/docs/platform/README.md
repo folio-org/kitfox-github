@@ -9,7 +9,8 @@ kitfox-github as `.github/workflows/platform-*.yml`, with composite actions unde
 
 | Workflow doc                                                | Trigger                                    | Runs in       | Token                                               |
 |-------------------------------------------------------------|--------------------------------------------|---------------|-----------------------------------------------------|
-| [Release Scan](platform-release-scan.md)                    | Schedule and manual dispatch in platform-lsp | platform-lsp  | platform-lsp `github.token`                         |
+| [Release Scan](platform-release-scan.md)                    | Schedule and manual dispatch in platform-lsp, Update Router | platform-lsp  | platform-lsp `github.token`          |
+| [Update Router](platform-update-router.md)                  | Webhook listener dispatch (component build, application published) | kitfox-github | App token scoped to platform-lsp |
 | [Release Update](platform-release-update.md)                | `workflow_call` from Release Scan          | platform-lsp  | platform-lsp `github.token`                         |
 | [Release Update Flow](platform-release-update-flow.md)      | `workflow_call` from Release Update        | platform-lsp  | platform-lsp `github.token`                         |
 | [Release PR Check](platform-release-pr-check.md)            | Webhook listener dispatch (PR, check suite) | kitfox-github | App token scoped to platform-lsp                    |
