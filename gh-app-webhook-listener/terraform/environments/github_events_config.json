@@ -194,7 +194,7 @@
     },
     {
       "event_type": "pull_request",
-      "actions": ["opened", "reopened", "synchronize", "ready_for_review"],
+      "actions": ["opened", "reopened", "ready_for_review"],
       "repository_patterns": [
         {
           "owner": "folio-org",
