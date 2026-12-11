@@ -349,6 +349,47 @@
               }
             }
           ]
+        },
+        {
+          "owner": "folio-org",
+          "repository": ["folio-*", "mgr-*"],
+          "branches": ["master", "main", "v[0-9]*"],
+          "conclusions": ["success"],
+          "workflow_paths": [
+            ".github/workflows/maven.y*ml",
+            ".github/workflows/do-docker.y*ml"
+          ],
+          "workflows": [
+            {
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-update-router.yml",
+              "ref": "master",
+              "inputs": {
+                "source_repository": "{repository}",
+                "run_id": "{run_id}"
+              }
+            }
+          ]
+        },
+        {
+          "owner": "folio-org",
+          "repository": "kitfox-github",
+          "branches": "master",
+          "conclusions": ["success"],
+          "workflow_paths": [".github/workflows/post-update-flow.yml"],
+          "workflows": [
+            {
+              "owner": "folio-org",
+              "repository": "kitfox-github",
+              "workflow_file": "platform-update-router.yml",
+              "ref": "master",
+              "inputs": {
+                "source_repository": "{repository}",
+                "run_id": "{run_id}"
+              }
+            }
+          ]
         }
       ]
     }
