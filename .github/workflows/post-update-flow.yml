@@ -1,7 +1,7 @@
 name: Post-Update Flow
 
 run-name: >-
-  Post-update • ${{ inputs.repo_name }} • ${{ inputs.pr_number != '' && format('PR #{0}', inputs.pr_number) || inputs.branch }}
+  Post-update • ${{ inputs.repo_name }} • ${{ inputs.pr_number != '' && format('PR #{0}', inputs.pr_number) || inputs.branch }}${{ inputs.force && ' • forced' || '' }}
 
 on:
   workflow_dispatch:
@@ -10,6 +10,7 @@ on:
         description: 'Repository owner'
         required: true
         type: string
+        default: folio-org
       repo_name:
         description: 'Repository name'
         required: true
@@ -19,9 +20,10 @@ on:
         required: true
         type: string
       head_sha:
-        description: 'PR head commit (PR mode) or pushed commit (push mode)'
-        required: true
+        description: 'PR head commit (PR mode) or pushed commit (push mode); with force, empty means the latest commit of the branch'
+        required: false
         type: string
+        default: ''
       pr_number:
         description: 'Pull request number; empty for a direct commit (push mode)'
         required: false
@@ -32,6 +34,11 @@ on:
         required: false
         type: string
         default: 'false'
+      force:
+        description: 'Publish, release and announce any branch, even if update-config.yml does not list it'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,6 +54,7 @@ env:
   HEAD_SHA: ${{ inputs.head_sha }}
   PR_NUMBER: ${{ inputs.pr_number }}
   MERGED: ${{ inputs.merged }}
+  FORCE: ${{ inputs.force }}
 
 jobs:
   pre-check:
@@ -54,6 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
+      head_sha: ${{ steps.mode.outputs.head_sha }}
       should_process: ${{ steps.validate-config.outputs.should_process || steps.mode.outputs.should_process }}
       skip_reason: ${{ steps.validate-config.outputs.skip_reason || steps.mode.outputs.skip_reason }}
       base_branch: ${{ steps.validate-config.outputs.target_branch }}
@@ -73,7 +82,11 @@ jobs:
             echo "::error::Invalid branch name: $BRANCH"
             exit 1
           fi
-          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ "$FORCE" == "true" && -n "$PR_NUMBER" ]]; then
+            echo "::error::force cannot be combined with pr_number"
+            exit 1
+          fi
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && ! ( "$FORCE" == "true" && -z "$HEAD_SHA" ) ]]; then
             echo "::error::head_sha must be a full commit SHA"
             exit 1
           fi
@@ -84,7 +97,21 @@ jobs:
 
       - name: Determine Mode
         id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -eo pipefail
+          if [[ -z "$HEAD_SHA" ]]; then
+            HEAD_SHA=$(gh api -X GET "repos/$REPO_OWNER/$REPO_NAME/commits" -f sha="$BRANCH" -F per_page=1 --jq '.[0].sha')
+          fi
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+          if [[ "$FORCE" == "true" ]]; then
+            echo "mode=force" >> "$GITHUB_OUTPUT"
+            echo "::notice::Forced release of $BRANCH at $HEAD_SHA"
+            exit 0
+          fi
+
           if [[ -z "$PR_NUMBER" ]]; then
             echo "mode=push" >> "$GITHUB_OUTPUT"
             echo "::notice::Direct commit $HEAD_SHA to $BRANCH"
@@ -111,7 +138,7 @@ jobs:
 
       - name: Get Update Configuration
         id: get-config
-        if: steps.mode.outputs.should_process != 'false'
+        if: steps.mode.outputs.should_process != 'false' && steps.mode.outputs.mode != 'force'
         uses: folio-org/kitfox-github/.github/actions/get-update-config@master
         with:
           repo: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
@@ -131,6 +158,16 @@ jobs:
         run: |
           set -eo pipefail
           echo "target_branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+
+          if [[ "$MODE" == "force" ]]; then
+            {
+              echo "publish=true"
+              echo "release=true"
+              echo "should_process=true"
+            } >> "$GITHUB_OUTPUT"
+            echo "::notice::Processing $TARGET_BRANCH regardless of update-config.yml"
+            exit 0
+          fi
 
           skip() {
             echo "::notice::Skipping: $1"
@@ -167,7 +204,7 @@ jobs:
 
       - name: Resolve Compared Commits
         id: commits
-        if: steps.validate-config.outputs.should_process == 'true'
+        if: steps.validate-config.outputs.should_process == 'true' && steps.mode.outputs.mode != 'force'
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ steps.mode.outputs.mode }}
@@ -240,7 +277,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ inputs.repo_owner }}/${{ inputs.repo_name }}
-          ref: ${{ needs.pre-check.outputs.mode == 'push' && inputs.head_sha || needs.pre-check.outputs.base_branch }}
+          ref: ${{ needs.pre-check.outputs.mode == 'pr' && needs.pre-check.outputs.base_branch || needs.pre-check.outputs.head_sha }}
           persist-credentials: false
           sparse-checkout: application.lock.json
           sparse-checkout-cone-mode: false
@@ -379,7 +416,7 @@ jobs:
     with:
       repo_owner: ${{ inputs.repo_owner }}
       repo_name: ${{ inputs.repo_name }}
-      commit_sha: ${{ inputs.head_sha }}
+      commit_sha: ${{ needs.pre-check.outputs.head_sha }}
       base_branch: ${{ needs.pre-check.outputs.base_branch }}
       release_notes: ${{ needs.pre-check.outputs.release_notes }}
       use_github_app: true
@@ -394,7 +431,7 @@ jobs:
       always() && !cancelled() && (
         needs.pre-check.result == 'failure' ||
         (needs.pre-check.outputs.should_process == 'true' && (
-          needs.pre-check.outputs.mode == 'pr' ||
+          needs.pre-check.outputs.mode != 'push' ||
           needs.publish.result == 'failure' ||
           needs.release.outputs.release_created == 'true')))
     runs-on: ubuntu-latest
@@ -422,7 +459,7 @@ jobs:
             },
             {
               "title": "${{ inputs.pr_number != '' && 'PR Number' || 'Trigger' }}",
-              "value": "${{ inputs.pr_number != '' && format('<https://github.com/{0}/{1}/pull/{2}|#{2}>', inputs.repo_owner, inputs.repo_name, inputs.pr_number) || 'Direct commit' }}",
+              "value": "${{ inputs.pr_number != '' && format('<https://github.com/{0}/{1}/pull/{2}|#{2}>', inputs.repo_owner, inputs.repo_name, inputs.pr_number) || (inputs.force && 'Manual release' || 'Direct commit') }}",
               "short": true
             },
             {
@@ -432,7 +469,7 @@ jobs:
             },
             {
               "title": "Commit",
-              "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/commit/${{ inputs.head_sha }}|${{ inputs.head_sha }}>",
+              "value": "<https://github.com/${{ inputs.repo_owner }}/${{ inputs.repo_name }}/commit/${{ needs.pre-check.outputs.head_sha || inputs.head_sha }}|${{ needs.pre-check.outputs.head_sha || inputs.head_sha }}>",
               "short": true
             }${{ needs.pre-check.outputs.mode == 'pr' && format(',
             {{
@@ -537,7 +574,7 @@ jobs:
             }
 
       - name: Send Release Announcement
-        if: needs.release.outputs.release_created == 'true' && vars.APP_RELEASE_SLACK_CHANNEL != ''
+        if: (needs.release.outputs.release_created == 'true' || (inputs.force && needs.release.outputs.release_created == 'skipped')) && vars.APP_RELEASE_SLACK_CHANNEL != ''
         continue-on-error: true
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
@@ -559,6 +596,7 @@ jobs:
       - name: Generate Workflow Summary
         env:
           MODE: ${{ needs.pre-check.outputs.mode }}
+          HEAD_SHA: ${{ needs.pre-check.outputs.head_sha || inputs.head_sha }}
           SHOULD_PROCESS: ${{ needs.pre-check.outputs.should_process }}
           PRECHECK_RESULT: ${{ needs.pre-check.result }}
           SKIP_REASON: ${{ needs.pre-check.outputs.skip_reason }}
@@ -591,6 +629,8 @@ jobs:
             echo "**Branch:** \`$BRANCH\`"
             if [[ -n "$PR_NUMBER" ]]; then
               echo "**PR:** [#$PR_NUMBER](https://github.com/$REPO_OWNER/$REPO_NAME/pull/$PR_NUMBER) (merged: $MERGED)"
+            elif [[ "$FORCE" == "true" ]]; then
+              echo "**Trigger:** manual release (\`force\`)"
             else
               echo "**Trigger:** direct commit"
             fi
