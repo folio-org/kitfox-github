@@ -8,8 +8,9 @@ check run on the PR's head commit. It documents
 ## Trigger
 
 - Webhook listener dispatch (`workflow_dispatch` in kitfox-github) for platform-lsp events: `pull_request`
-  (opened, reopened, synchronize, ready_for_review), `check_suite` (requested, rerequested) and `check_run`
-  (requested_action, the **Re-run Checks** button). Mapping:
+  (opened, reopened, ready_for_review), `check_suite` (requested, rerequested) and `check_run`
+  (requested_action, the **Re-run Checks** button). A new commit on an open PR is checked once, through
+  `check_suite`; `pull_request` does not include `synchronize`, which would start a second run. Mapping:
   [`github_events_config.json`](../../../gh-app-webhook-listener/terraform/environments/github_events_config.json).
 - Manual `workflow_dispatch` in kitfox-github with the same inputs.
 

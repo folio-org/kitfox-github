@@ -181,7 +181,7 @@ This workflow is typically triggered by a GitHub App webhook handler:
 **Pull Request Events**:
 ```yaml
 event_type: pull_request
-actions: [opened, reopened, synchronize]
+actions: [opened, reopened]
 ```
 
 **Check Suite Events**:
