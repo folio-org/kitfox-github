@@ -16,19 +16,26 @@ only here, so [Application Update Flow](application-update-flow.md) only commits
 | PR   | `pull_request` `closed`                                | set         | `need_pr: true`   | publish, delete update branch, release |
 | push | `push` that changes `application.lock.json`            | empty       | `need_pr: false`  | publish, release                       |
 
-A manual dispatch with the same inputs re-runs a missed or failed event. Runs for the same repository and branch are
+A manual dispatch with the same inputs re-runs a missed or failed event.
+
+**Manual release.** A manual dispatch with `force` publishes, releases and announces the latest commit of any branch,
+for a release cut outside the branches listed in `update-config.yml`. The listener never sets `force`. Nothing checks
+the descriptor's module compatibility in this mode, because the check normally runs in the update PR.
+
+Runs for the same repository and branch are
 serialized and never cancelled.
 
 ## Inputs
 
 | Input        | Required | Default   | Description                                                   |
 |--------------|----------|-----------|---------------------------------------------------------------|
-| `repo_owner` | Yes      | -         | Repository owner; only the application organization is accepted |
+| `repo_owner` | Yes      | the application organization | Repository owner; no other is accepted     |
 | `repo_name`  | Yes      | -         | Repository name; must match `app-<name>`                      |
 | `branch`     | Yes      | -         | Branch the update landed on: the PR base or the pushed branch |
-| `head_sha`   | Yes      | -         | Full SHA: PR head commit (PR mode) or pushed commit (push mode) |
+| `head_sha`   | Without `force` | `''` | Full SHA: PR head commit (PR mode) or pushed commit (push mode); with `force`, empty means the latest commit of `branch` |
 | `pr_number`  | No       | `''`      | PR number; empty selects push mode                            |
 | `merged`     | No       | `'false'` | Whether the PR was merged; PR mode only                       |
+| `force`      | No       | `false`   | Manual release of any branch; cannot be combined with `pr_number` |
 
 ## Secrets and variables
 
@@ -83,7 +90,9 @@ See [Update Configuration Schema](update-config.md).
 - A release needs a successful publish (now or earlier) of a non-SNAPSHOT version. Release notes list the module diff
   between the compared commits and are empty when `application.lock.json` is new.
 - Branch cleanup runs whatever the publish outcome; a branch that is already gone counts as deleted.
-- Slack: PR mode notifies for every processed PR; push mode only on publish failure or a new release. A failed
+- With `force`, release notes are not built, and the release is announced even if it already exists on GitHub, so a
+  release created by hand can be announced later. Every such run sends the announcement again.
+- Slack: PR mode and `force` notify for every processed run; push mode only on publish failure or a new release. A failed
   pre-check always notifies, because nothing was published or released and the run must be re-triggered.
 
 ## Related

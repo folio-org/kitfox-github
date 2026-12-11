@@ -4,6 +4,9 @@ Creates a GitHub Release for an application version: it reads the version from `
 commit, tags it `v<version>`, attaches the descriptor and notifies Slack. Source:
 [`release-application-version-flow.yml`](../workflows/release-application-version-flow.yml).
 
+It does not publish to FAR or announce the release in the release channel. [Post-Update Flow](post-update-flow.md) does
+that, including for a release created by hand, with its `force` input.
+
 Outputs: `release_created` (`true` / `skipped` / `dry_run` / `false`), `release_url`, `tag_name`, `app_version`,
 `failure_reason`.
 
