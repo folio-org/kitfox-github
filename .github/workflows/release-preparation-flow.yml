@@ -255,9 +255,18 @@ jobs:
           set -eo pipefail
 
           if [ -f "pom.xml" ]; then
-            echo "::group::Updating pom.xml version to $TARGET_VERSION"
-            mvn versions:set -DnewVersion="$TARGET_VERSION" -DgenerateBackupPoms=false
-            echo "::endgroup::"
+            if ! awk -v new="$TARGET_VERSION" '
+              /<parent>/ { in_parent = 1 }
+              !in_parent && !done && sub(/<version>[^<]+<\/version>/, "<version>" new "</version>") { done = 1 }
+              /<\/parent>/ { in_parent = 0 }
+              { print }
+              END { exit !done }
+            ' pom.xml > pom.xml.new; then
+              echo "::error::Could not set the project <version> in pom.xml"
+              exit 1
+            fi
+            mv pom.xml.new pom.xml
+            echo "::notice::pom.xml version set to $TARGET_VERSION"
           else
             echo "::notice::No pom.xml found, skipping"
           fi
