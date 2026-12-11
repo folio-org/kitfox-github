@@ -207,8 +207,9 @@ The CI for [`folio-org/platform-lsp`](https://github.com/folio-org/platform-lsp)
 
 | Workflow | Trigger | Runs in | Documentation |
 |----------|---------|---------|---------------|
-| [`platform-release-update.yml`](workflows/platform-release-update.yml) | `workflow_call` from the platform-lsp `release-scan.yml` branch matrix (hourly cron and manual dispatch), one call per configured branch | platform-lsp | [Release Scan](docs/platform/platform-release-scan.md), [Release Update](docs/platform/platform-release-update.md) |
+| [`platform-release-update.yml`](workflows/platform-release-update.yml) | `workflow_call` from the platform-lsp `release-scan.yml` branch matrix, one call per configured branch | platform-lsp | [Release Scan](docs/platform/platform-release-scan.md), [Release Update](docs/platform/platform-release-update.md) |
 | [`platform-release-update-flow.yml`](workflows/platform-release-update-flow.yml) | `workflow_call` from `platform-release-update.yml` | platform-lsp | [Release Update Flow](docs/platform/platform-release-update-flow.md) |
+| [`platform-update-router.yml`](workflows/platform-update-router.yml) | `workflow_dispatch` by the webhook listener when a component build or `post-update-flow.yml` succeeds | kitfox-github | [Update Router](docs/platform/platform-update-router.md) |
 | [`platform-release-pr-check.yml`](workflows/platform-release-pr-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `pull_request`, `check_suite` and `check_run` events | kitfox-github | [Release PR Check](docs/platform/platform-release-pr-check.md) |
 | [`platform-merge-queue-check.yml`](workflows/platform-merge-queue-check.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `merge_group` events | kitfox-github | [Merge Queue Check](docs/platform/platform-merge-queue-check.md) |
 | [`platform-post-merge-flow.yml`](workflows/platform-post-merge-flow.yml) | `workflow_dispatch` by the webhook listener on platform-lsp `pull_request` `closed` | kitfox-github | [Post-Merge Flow](docs/platform/platform-post-merge-flow.md) |
@@ -413,7 +414,8 @@ Workflows implement comprehensive error handling:
 #### Platform (platform-lsp)
 - **[Platform CI Documentation Index](docs/platform/README.md)**: Overview of the platform workflows
 - **[Snapshot Flow](docs/platform/snapshot-flow.md)** and **[Release Flow](docs/platform/release-flow.md)**: Architecture guides
-- **[Release Scan](docs/platform/platform-release-scan.md)**, **[Release Update](docs/platform/platform-release-update.md)**, **[Release Update Flow](docs/platform/platform-release-update-flow.md)**: Hourly platform branch updates
+- **[Release Scan](docs/platform/platform-release-scan.md)**, **[Release Update](docs/platform/platform-release-update.md)**, **[Release Update Flow](docs/platform/platform-release-update-flow.md)**: Platform branch updates
+- **[Update Router](docs/platform/platform-update-router.md)**: Starts a platform update when a component or an application has a new version
 - **[Release PR Check](docs/platform/platform-release-pr-check.md)**, **[Merge Queue Check](docs/platform/platform-merge-queue-check.md)**, **[Post-Merge Flow](docs/platform/platform-post-merge-flow.md)**: Webhook-dispatched validation and cleanup
 - **[Application Update](docs/platform/platform-application-update.md)**, **[Release Preparation](docs/platform/platform-release-preparation.md)**, **[Post-Release Bump](docs/platform/platform-post-release-bump.md)**, **[Toggle App Workflow](docs/platform/platform-toggle-app-workflow.md)**: Manual orchestrators
 
