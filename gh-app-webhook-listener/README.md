@@ -309,7 +309,8 @@ The sample above is illustrative. The deployed file carries more mappings than s
 
 Input values support these placeholders: `{owner}`, `{repository}`, `{head_sha}`, `{head_branch}`,
 `{base_branch}`, `{base_sha}`, `{pr_number}`, `{merged}`, `{is_merge_group}`, `{event_id}`,
-`{check_suite_id}`, and for `workflow_run` events `{run_id}`, `{conclusion}`, `{workflow_path}` and `{run_event}`.
+`{check_suite_id}`, and for `workflow_run` events `{run_id}`, `{conclusion}`, `{workflow_path}`, `{run_event}` and
+`{run_title}` (the run's title).
 Every key passed must be a declared `workflow_dispatch` input on the target workflow at
 the configured `ref`; an undeclared key makes GitHub reject the dispatch with `422 Unexpected inputs
 provided`, and the message ends up in the DLQ after three retries.

@@ -61,6 +61,7 @@ Secrets are declared under `on.workflow_call.secrets`, all optional. Callers mus
 | `EUREKA_HEADER_KEY` / `EUREKA_HEADER_VALUE` | secret | Security header for module registry requests made by the generator        |
 | `EUREKA_REGISTRY_S3_ACCESS_KEY_ID` / `EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY` | secret | Read-only key for the generator's S3 fallback module registry |
 | `EUREKA_CI_SLACK_BOT_TOKEN`                | secret | Slack notifications; used here, not forwarded to the flow                 |
+| `EUREKA_CI_REVIEWER_APP_KEY`               | secret | Reviewer GitHub App key, forwarded to the flow to request team reviewers  |
 | `EUREKA_CI_APP_KEY`                        | secret | GitHub App private key; kitfox-github dispatch only, never available in app repositories |
 | `EUREKA_CI_APP_CLIENT_ID`                  | var    | GitHub App client ID (with the key above)                                 |
 | `FAR_URL`                                  | var    | FAR base URL, read by the flow for validation                             |
