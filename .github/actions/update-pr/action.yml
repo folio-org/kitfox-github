@@ -26,6 +26,10 @@ inputs:
   github_token:
     description: 'GitHub token for authentication'
     required: true
+  reviewer_token:
+    description: 'Token used only to request reviewers; it must see the organization teams. Defaults to github_token'
+    required: false
+    default: ''
 outputs:
   pr_exists:
     description: 'Whether the PR exists'
@@ -192,7 +196,7 @@ runs:
         REPO: ${{ inputs.repo }}
         PR_NUMBER: ${{ inputs.pr_number }}
         PR_REVIEWERS: ${{ inputs.pr_reviewers }}
-        GH_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.reviewer_token || inputs.github_token }}
       run: |
         set -eo pipefail
         
