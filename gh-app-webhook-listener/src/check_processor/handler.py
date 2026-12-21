@@ -59,6 +59,7 @@ class NormalizedEvent:
     conclusion: str = ""
     workflow_path: str = ""
     run_event: str = ""
+    run_title: str = ""
 
     changed_files: Optional[List[str]] = None
 
@@ -267,6 +268,7 @@ def _normalize_workflow_run(
         conclusion=run.get("conclusion", "") or "",
         workflow_path=run.get("path", "") or "",
         run_event=run.get("event", "") or "",
+        run_title=run.get("display_title", "") or "",
     )
 
 
@@ -449,6 +451,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 "conclusion": ev.conclusion,
                 "workflow_path": ev.workflow_path,
                 "run_event": ev.run_event,
+                "run_title": ev.run_title,
             }
 
             for wf in workflows:
