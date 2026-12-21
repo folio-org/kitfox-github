@@ -386,7 +386,8 @@
               "ref": "master",
               "inputs": {
                 "source_repository": "{repository}",
-                "run_id": "{run_id}"
+                "run_id": "{run_id}",
+                "source_title": "{run_title}"
               }
             }
           ]
