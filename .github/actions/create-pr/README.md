@@ -40,6 +40,7 @@ The **Create PR** action provides automated pull request creation with intellige
 | `pr_labels`    | No        | Comma-separated list of labels                         | -        |
 | `pr_reviewers` | No        | Comma-separated list of reviewers (users or org/teams) | -        |
 | `github_token` | **Yes**   | GitHub token with repo and pull request permissions    | -        |
+| `reviewer_token` | No      | Token used only to request reviewers; it must see the organization's teams | `github_token` |
 
 ## Outputs
 
