@@ -1,7 +1,7 @@
 name: Platform Update Router
 
 run-name: >-
-  Platform router • ${{ inputs.source_repository }} • run ${{ inputs.run_id }}${{ inputs.dry_run && ' [dry run]' || '' }}
+  Platform router • ${{ inputs.source_title || inputs.source_repository }} • run ${{ inputs.run_id }}${{ inputs.dry_run && ' [dry run]' || '' }}
 
 on:
   workflow_dispatch:
@@ -14,6 +14,11 @@ on:
         description: 'ID of the component build run or of the Post-Update Flow run'
         required: true
         type: string
+      source_title:
+        description: 'Title of that run, shown in this run title; used for nothing else'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Report the matched platform branches without starting their update'
         required: false
