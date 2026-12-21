@@ -125,6 +125,9 @@ on:
       EUREKA_CI_SLACK_BOT_TOKEN:
         description: 'Slack bot token for update notifications'
         required: false
+      EUREKA_CI_REVIEWER_APP_KEY:
+        description: 'Private key of the reviewer GitHub App, used only to request team reviewers'
+        required: false
 
 permissions:
   contents: read
@@ -156,6 +159,7 @@ jobs:
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      EUREKA_CI_REVIEWER_APP_KEY: ${{ secrets.EUREKA_CI_REVIEWER_APP_KEY }}
 
   notify:
     name: Send Notifications
