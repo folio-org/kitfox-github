@@ -49,8 +49,7 @@ Secrets are declared under `on.workflow_call.secrets`, all optional; callers mus
 | `EUREKA_REGISTRY_S3_ACCESS_KEY_ID` / `EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY` | secret | Read-only key for the generator's S3 fallback module registry; exported as `AWS_*` in the generation job only |
 | `EUREKA_CI_APP_KEY`                        | secret | GitHub App private key; needed only with `use_github_app`                 |
 | `EUREKA_CI_APP_CLIENT_ID`                  | var    | GitHub App client ID; needed only with `use_github_app`                   |
-| `EUREKA_CI_REVIEWER_APP_KEY`               | secret | Private key of the reviewer GitHub App, which only requests team reviewers on the update PR |
-| `EUREKA_CI_REVIEWER_APP_CLIENT_ID`         | var    | Client ID of the reviewer GitHub App                                      |
+| `EUREKA_CI_REVIEWER_APP_CLIENT_ID` / `EUREKA_CI_REVIEWER_APP_KEY` | secret | Client ID and private key of the reviewer GitHub App, which only requests team reviewers on the update PR |
 | `FAR_URL`                                  | var    | FAR base URL for validation and `app_descriptor_url`                       |
 
 ## Permissions and tokens
@@ -62,9 +61,9 @@ always use `github.token`. With `use_github_app`, commits go through
 `permission-issues` (`write`) and `permission-members` (`read`). Without it, `github.token` is used. Commits are
 authored by `eureka-ci[bot]`; PRs opened with `github.token` show `github-actions[bot]`.
 
-Team reviewers are requested with a token of the reviewer GitHub App (`vars.EUREKA_CI_REVIEWER_APP_CLIENT_ID`,
+Team reviewers are requested with a token of the reviewer GitHub App (`secrets.EUREKA_CI_REVIEWER_APP_CLIENT_ID`,
 `secrets.EUREKA_CI_REVIEWER_APP_KEY`), limited to the target repository with `permission-pull-requests: write` and
-`permission-members: read`, because `github.token` cannot see organization teams. Without the key, or when the App is
+`permission-members: read`, because `github.token` cannot see organization teams. Without these secrets, or when the App is
 not installed on the repository, `github.token` is used, team requests land in `failed_reviewers`, and the update
 continues. With `use_github_app`, the Eureka CI App token requests them.
 

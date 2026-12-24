@@ -36,7 +36,7 @@ Declared secrets, passed explicitly by the caller; values come from the calling 
 | Name | Kind | Description |
 |------|------|-------------|
 | `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | secret, optional | Forwarded to the flow for component lookups |
-| `EUREKA_CI_REVIEWER_APP_KEY` | secret, optional | Forwarded to the flow to request team reviewers on the update PR |
+| `EUREKA_CI_REVIEWER_APP_CLIENT_ID`, `EUREKA_CI_REVIEWER_APP_KEY` | secret, optional | Forwarded to the flow to request team reviewers on the update PR |
 | `EUREKA_CI_SLACK_BOT_TOKEN` | secret, optional | Slack token; stays in this workflow |
 | `vars.GENERAL_SLACK_NOTIF_CHANNEL` | variable | General channel; empty disables the general message |
 | `SLACK_NOTIF_CHANNEL` | repository variable | Team channel, read through the REST API; if unreadable, no team message |
