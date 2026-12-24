@@ -95,6 +95,8 @@ on:
         required: false
       EUREKA_REGISTRY_S3_SECRET_ACCESS_KEY:
         required: false
+      EUREKA_CI_REVIEWER_APP_CLIENT_ID:
+        required: false
       EUREKA_CI_REVIEWER_APP_KEY:
         required: false
     outputs:
@@ -549,14 +551,15 @@ jobs:
       - name: Check Reviewer App Key
         id: reviewer-key
         env:
+          REVIEWER_APP_CLIENT_ID: ${{ secrets.EUREKA_CI_REVIEWER_APP_CLIENT_ID }}
           REVIEWER_APP_KEY: ${{ secrets.EUREKA_CI_REVIEWER_APP_KEY }}
           REPO: ${{ inputs.repo }}
         run: |
           echo "repository=${REPO##*/}" >> "$GITHUB_OUTPUT"
-          if [[ -n "$REVIEWER_APP_KEY" ]]; then
+          if [[ -n "$REVIEWER_APP_CLIENT_ID" && -n "$REVIEWER_APP_KEY" ]]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::EUREKA_CI_REVIEWER_APP_KEY is not passed; team reviewers will be requested with the workflow token"
+            echo "::notice::EUREKA_CI_REVIEWER_APP_CLIENT_ID or EUREKA_CI_REVIEWER_APP_KEY is not passed; team reviewers will be requested with the workflow token"
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -566,7 +569,7 @@ jobs:
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.EUREKA_CI_REVIEWER_APP_CLIENT_ID }}
+          client-id: ${{ secrets.EUREKA_CI_REVIEWER_APP_CLIENT_ID }}
           private-key: ${{ secrets.EUREKA_CI_REVIEWER_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.reviewer-key.outputs.repository }}
