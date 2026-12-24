@@ -25,6 +25,7 @@ dispatch with the same inputs repeats a missed event.
 |---------------------|----------|---------|--------------------------------------------------------------------|
 | `source_repository` | Yes      | -       | Repository the run belongs to, without the owner                   |
 | `run_id`            | Yes      | -       | ID of the run                                                      |
+| `source_title`      | No       | `''`    | Title of that run; shown in this run's title instead of the repository |
 | `dry_run`           | No       | `false` | Report the matched platform branches without starting their update |
 
 ## Secrets and variables

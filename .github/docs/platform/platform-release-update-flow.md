@@ -32,9 +32,10 @@ in step, then commits and, in the PR cadence, opens or updates the update PR. It
 | Name | Kind | Description |
 |------|------|-------------|
 | `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | secret, optional | Docker Hub lookups of Eureka component versions |
+| `EUREKA_CI_REVIEWER_APP_CLIENT_ID`, `EUREKA_CI_REVIEWER_APP_KEY` | secret, optional | Client ID and private key of the reviewer GitHub App, which only requests team reviewers on the update PR |
 | `vars.FAR_URL` | variable | Application registry base URL; must match `https://<host>[:port][/path]` |
 
-Both come from the calling repository's context.
+All come from the calling repository's context.
 
 ## Permissions and tokens
 
@@ -47,6 +48,12 @@ Both come from the calling repository's context.
 
 Everything uses the caller's `github.token`; checkouts set `persist-credentials: false`. Commits are authored by
 `eureka-ci[bot]` ([`commit-and-push-changes.yml`](../commit-and-push-changes.md)), PRs show `github-actions[bot]`.
+
+Team reviewers are requested with a token of the reviewer GitHub App (`secrets.EUREKA_CI_REVIEWER_APP_CLIENT_ID`,
+`secrets.EUREKA_CI_REVIEWER_APP_KEY`), limited to the target repository with `permission-pull-requests: write` and
+`permission-members: read`, because `github.token` cannot see organization teams. Without these secrets, or when the App is
+not installed on the repository, `github.token` is used, team requests land in `failed_reviewers`, and the update
+continues.
 
 ## Design notes
 

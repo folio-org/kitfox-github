@@ -74,6 +74,7 @@ A GitHub Action that updates existing pull requests with new titles, body conten
 | `pr_labels`    | No        | `''`      | Comma-separated list of labels to add to the PR                       |
 | `pr_reviewers` | No        | `''`      | Comma-separated list of reviewers (users or teams with `org/` prefix) |
 | `github_token` | Yes       | -         | GitHub token for authentication (needs PR write permissions)          |
+| `reviewer_token` | No      | `github_token` | Token used only to request reviewers; it must see the organization's teams |
 
 ## Outputs
 
