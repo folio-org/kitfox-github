@@ -186,13 +186,15 @@ runs:
           echo "mode=$GENERATION_MODE" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Cache Maven Repository
-      uses: actions/cache@v5
+    - name: Restore Maven Repository
+      id: m2-restore
+      uses: actions/cache/restore@v5
       with:
         path: ~/.m2/repository
-        key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+        key: ${{ runner.os }}-maven-v2-${{ hashFiles('**/pom.xml') }}
         restore-keys: |
-          ${{ runner.os }}-maven-
+          ${{ runner.os }}-maven-v2-${{ hashFiles('**/pom.xml') }}-
+          ${{ runner.os }}-maven-v2-
 
     - name: Generate Application Descriptor
       id: generate
@@ -269,7 +271,20 @@ runs:
         echo "::notice::Full Maven command: mvn $SUPPRESS_LOGS clean $COMMAND -U -e $EXTRA_PARAMS"
         echo "::group::Generate application descriptor"
         mvn_output=$(mktemp)
-        if ! mvn $SUPPRESS_LOGS clean $COMMAND -U -e $EXTRA_PARAMS $REGISTRY_HEADERS_PARAM 2>&1 | tee "$mvn_output"; then
+        run_mvn() {
+          mvn $SUPPRESS_LOGS clean $COMMAND -U -e $EXTRA_PARAMS $REGISTRY_HEADERS_PARAM 2>&1 | tee "$mvn_output"
+        }
+        resolution_error='could not be resolved|Could not transfer|Could not find artifact|Failed to read artifact descriptor'
+        mvn_ok=true
+        if ! run_mvn; then
+          mvn_ok=false
+          if grep -qE "$resolution_error" "$mvn_output"; then
+            echo "::warning::Maven could not download a dependency; retrying once in 30 seconds"
+            sleep 30
+            run_mvn && mvn_ok=true
+          fi
+        fi
+        if [[ "$mvn_ok" != "true" ]]; then
           echo "::endgroup::"
           echo "::error::Maven command failed"
           echo "generated=false" >> "$GITHUB_OUTPUT"
@@ -282,6 +297,24 @@ runs:
         rm -f "$mvn_output"
 
         echo "::notice::Maven execution completed successfully"
+
+    - name: Hash Maven Repository
+      id: m2-hash
+      if: steps.generate.outcome == 'success'
+      shell: bash
+      env:
+        PRIMARY_KEY: ${{ steps.m2-restore.outputs.cache-primary-key }}
+      run: |
+        set -eo pipefail
+        content_hash=$({ find ~/.m2/repository -type f \( -name '*.jar' -o -name '*.pom' \) -printf '%P\n' 2>/dev/null || true; } | sort | sha256sum | cut -c1-16)
+        echo "key=${PRIMARY_KEY}-${content_hash}" >> "$GITHUB_OUTPUT"
+
+    - name: Save Maven Repository
+      if: steps.m2-hash.outputs.key != '' && steps.m2-hash.outputs.key != steps.m2-restore.outputs.cache-matched-key
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.m2/repository
+        key: ${{ steps.m2-hash.outputs.key }}
 
     - name: Parse Execution Result
       id: parse-execution-result
